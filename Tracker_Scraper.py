@@ -8,14 +8,23 @@ from pydub import AudioSegment  # for wav to flac conversion
 
 # --- CONFIGURATION ---
 SHEET_ID = "1J16EyxHqZD4m0VZ6g6SoY_1GC21TU7P2kk9FeteSKvE"
-SHEET_NAME = "\u2B50 Best Of"
+SHEET_NAME = "⭐ Best Of"
 
 ARTIST_NAME = "Destroy Lonely"  # change this anytime
-GENRE = "Hip-Hop"      # automatic genre for all songs
+GENRE = "Hip-Hop"  # automatic genre for all songs
 BASE_FOLDER = "songs"
 
 ALLOWED_PORTIONS = ["OG File", "Full"]
 ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless", "Low Quality"]
+
+# Use either a zero-based index (including -1) or an exact header name.
+COLUMN_SELECTORS = {
+    "era": 0,
+    "name": 1,
+    "portion": 7,
+    "quality": 8,
+    "links": -1,
+}
 
 
 # Path to where ffmpeg.exe is located
@@ -29,13 +38,38 @@ def fetch_sheet_data(sheet_id, sheet_name):
     return pd.read_csv(url)
 
 
-def get_column_mapping(dataframe):
+def resolve_column_name(dataframe, selector, field_name):
+    if isinstance(selector, int):
+        if selector < 0:
+            selector = len(dataframe.columns) + selector
+        if selector < 0 or selector >= len(dataframe.columns):
+            raise ValueError(
+                f"Column index for '{field_name}' is out of range: {selector}. "
+                f"Available columns: {len(dataframe.columns)}"
+            )
+        return dataframe.columns[selector]
+
+    if isinstance(selector, str):
+        selector = selector.strip()
+        if selector in dataframe.columns:
+            return selector
+
+        if selector.lstrip("-").isdigit():
+            return resolve_column_name(dataframe, int(selector), field_name)
+
+    raise ValueError(
+        f"Invalid column selector for '{field_name}': {selector}. "
+        "Use a column name or column index in Tracker_Scraper.py."
+    )
+
+
+def get_column_mapping(dataframe, column_selectors):
     return {
-        "era": dataframe.columns[0],
-        "name": dataframe.columns[1],
-        "portion": dataframe.columns[7],
-        "quality": dataframe.columns[8],
-        "links": dataframe.columns[-1],
+        "era": resolve_column_name(dataframe, column_selectors["era"], "era"),
+        "name": resolve_column_name(dataframe, column_selectors["name"], "name"),
+        "portion": resolve_column_name(dataframe, column_selectors["portion"], "portion"),
+        "quality": resolve_column_name(dataframe, column_selectors["quality"], "quality"),
+        "links": resolve_column_name(dataframe, column_selectors["links"], "links"),
     }
 
 
@@ -108,10 +142,8 @@ print(df.head(5))
 print("\nColumns:", list(df.columns))
 print(f"\nTotal rows loaded: {len(df)}\n")
 
-# --- SELECT COLUMNS BY INDEX (zero-based) ---
-# For example: col 1 = index 0, col 8 = index 7, col 9 = index 8
-# Adjust these numbers if your columns shift around.
-columns = get_column_mapping(df)
+# --- RESOLVE COLUMNS FROM CONFIGURATION ---
+columns = get_column_mapping(df, COLUMN_SELECTORS)
 era_col = columns["era"]
 portion_col = columns["portion"]
 quality_col = columns["quality"]
