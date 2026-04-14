@@ -37,6 +37,11 @@ from tracker_scraper.sheet import (
 )
 
 
+def _truncate_label(value: str, max_length: int = 35) -> str:
+    """Trim a label to a short, readable preview."""
+    return value[:max_length]
+
+
 def build_filtered_rows() -> tuple[pd.DataFrame, dict[str, str]]:
     """Load source sheet data and return filtered rows with resolved column mapping."""
     df = fetch_sheet_data(SHEET_ID, SHEET_NAME)
@@ -87,6 +92,30 @@ def build_filtered_rows() -> tuple[pd.DataFrame, dict[str, str]]:
     return filtered, columns
 
 
+def confirm_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> bool:
+    """Show a short preview and ask the user whether to continue."""
+    total_files = len(filtered)
+    print(f"Found {total_files} matching songs to download.")
+
+    if total_files == 0:
+        print("No matching songs found - check your column indexes or filters.")
+        raise SystemExit
+
+    print("Columns in use:")
+    for field_name in ["era", "name", "portion", "quality", "links"]:
+        column_name = columns[field_name]
+        print(f"- {field_name}: {_truncate_label(column_name)}")
+
+    while True:
+        choice = input("Continue with download? [y/n]: ").strip().casefold()
+        if choice == "y":
+            return True
+        if choice == "n":
+            print("Download cancelled.")
+            return False
+        print("Please enter y or n.")
+
+
 def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
     """Download, convert, and tag each filtered song row."""
     era_col = columns["era"]
@@ -94,11 +123,6 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
     name_col = columns["name"]
 
     total_files = len(filtered)
-    print(f"Found {total_files} matching songs to download.\n")
-
-    if total_files == 0:
-        print("No matching songs found - check your column indexes or filters.")
-        raise SystemExit
 
     artist_folder = sanitize_folder_name(ARTIST_NAME) if ARTIST_NAME else "Unknown Artist"
     artist_dir = os.path.join(BASE_FOLDER, artist_folder)
@@ -178,6 +202,8 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
 def main() -> None:
     """Run the full tracker scraping workflow."""
     filtered, columns = build_filtered_rows()
+    if not confirm_downloads(filtered, columns):
+        raise SystemExit
     process_downloads(filtered, columns)
     print("Script finished.")
 
