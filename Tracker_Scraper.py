@@ -7,12 +7,17 @@ from mutagen import File
 from pydub import AudioSegment  # for wav to flac conversion
 
 # --- CONFIGURATION ---
-SHEET_ID = "1J16EyxHqZD4m0VZ6g6SoY_1GC21TU7P2kk9FeteSKvE"
-SHEET_NAME = "⭐ Best Of"
+SHEET_ID = "1ivoRJskby8zykhH_szifY4a1HIQCTnVh6c2WfIfMbkM"
+SHEET_NAME = "💿 Unreleased"
 
-ARTIST_NAME = "Destroy Lonely"  # change this anytime
+ARTIST_NAME = "Playboi Carti"  # change this anytime
 GENRE = "Hip-Hop"  # automatic genre for all songs
 BASE_FOLDER = "songs"
+
+# Set to None for all eras, a single era name for one album, or a list/tuple/set for multiple eras.
+SELECTED_ERAS = "Whole Lotta Red [V1]"
+
+INVALID_LINK_PLACEHOLDERS = {"LINK NEEDED", "TBD", "N/A"}
 
 ALLOWED_PORTIONS = ["OG File", "Full"]
 ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless", "Low Quality"]
@@ -21,16 +26,10 @@ ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless", "Low Quality"]
 COLUMN_SELECTORS = {
     "era": 0,
     "name": 1,
-    "portion": 7,
+    "portion": 7, # Portion or Available Length
     "quality": 8,
     "links": -1,
 }
-
-
-# Path to where ffmpeg.exe is located
-AudioSegment.converter = r"C:\Users\Otto\Documents\.yt-dlp_and_ffmpeg\ffmpeg.exe"
-AudioSegment.ffprobe = r"C:\Users\Otto\Documents\.yt-dlp_and_ffmpeg\ffprobe.exe"
-
 
 def fetch_sheet_data(sheet_id, sheet_name):
     encoded_sheet_name = quote_plus(sheet_name)
@@ -133,6 +132,48 @@ def apply_metadata(file_path, title, artist, album, genre):
     except Exception as e:
         print(f"[!] Metadata update failed: {e}\n")
 
+
+def normalize_era_selection(selection):
+    if selection is None:
+        return None
+
+    if isinstance(selection, str):
+        items = [selection]
+    else:
+        try:
+            items = list(selection)
+        except TypeError:
+            items = [selection]
+
+    normalized = {str(item).strip().casefold() for item in items if str(item).strip()}
+    return normalized or None
+
+
+def format_era_selection(selection):
+    if selection is None:
+        return "all eras"
+
+    if isinstance(selection, str):
+        return selection.strip() or "all eras"
+
+    try:
+        items = [str(item).strip() for item in selection]
+    except TypeError:
+        return str(selection).strip() or "all eras"
+
+    items = [item for item in items if item]
+    return ", ".join(items) if items else "all eras"
+
+
+def normalize_invalid_link_placeholders(placeholders):
+    return {str(item).strip().casefold() for item in placeholders if str(item).strip()}
+
+
+def is_placeholder_link(value, invalid_placeholders):
+    if not isinstance(value, str):
+        return False
+    return value.strip().casefold() in invalid_placeholders
+
 # --- FETCH SHEET DATA ---
 df = fetch_sheet_data(SHEET_ID, SHEET_NAME)
 
@@ -171,9 +212,30 @@ filtered = filtered[
     (filtered[links_col].astype(str).str.strip() != '')
 ].reset_index(drop=True)
 
+invalid_link_placeholders = normalize_invalid_link_placeholders(INVALID_LINK_PLACEHOLDERS)
+placeholder_rows = filtered[links_col].astype(str).apply(
+    lambda link: is_placeholder_link(link, invalid_link_placeholders)
+)
+placeholder_count = int(placeholder_rows.sum())
+if placeholder_count:
+    filtered = filtered[~placeholder_rows].reset_index(drop=True)
+    print(
+        "Skipping "
+        f"{placeholder_count} rows with placeholder links: "
+        f"{', '.join(sorted(INVALID_LINK_PLACEHOLDERS))}"
+    )
+
+selected_eras = normalize_era_selection(SELECTED_ERAS)
+if selected_eras:
+    filtered = filtered[
+        filtered[era_col].astype(str).str.strip().str.casefold().isin(selected_eras)
+    ].reset_index(drop=True)
+
+print(f"Selected era filter: {format_era_selection(SELECTED_ERAS)}")
+
 # --- REPORT MATCH COUNT ---
 total_files = len(filtered)
-print(f"Found {total_files} matching high-quality full songs to download.\n")
+print(f"Found {total_files} matching songs to download.\n")
 
 if total_files == 0:
     print("No matching songs found - check your column indexes or filters.")
