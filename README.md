@@ -1,25 +1,76 @@
-# Tracker-Scraper
-Used to scrape songs from selected columns in Google Sheets trackers.
+# Tracker Scraper
+
+Downloads songs from a Google Sheets tracker, normalizes file names, converts WAV files to FLAC, and writes basic metadata tags into the saved audio files.
+
+## What it does
+
+The current workflow is:
+
+1. Load the tracker sheet from Google Sheets as CSV.
+2. Resolve the configured columns for era, title, portion, quality, and links.
+3. Filter rows by allowed portions, allowed qualities, placeholder links, and optional era selection.
+4. Download direct audio URLs or resolve supported Imgur page links.
+5. Convert WAV files to FLAC when needed.
+6. Tag the output with title, artist, album, and genre metadata.
+
+Files are saved under `songs/<artist>/<era>/` by default.
+
+## Setup
+
+Install the Python dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+The script also depends on `ffmpeg` through `pydub` for audio conversion. Install it separately and make sure it is available on your PATH.
+
+## Run
+
+Run the scraper with:
+
+```bash
+python Tracker_Scraper.py
+```
 
 ## Configuration
 
-All editable settings are in `Tracker_Scraper.py` at the top of the file.
+All editable settings live in [tracker_scraper/config.py](tracker_scraper/config.py).
 
-- `SHEET_ID` and `SHEET_NAME`: target Google Sheet.
-- `ARTIST_NAME`, `GENRE`, and `BASE_FOLDER`: metadata/output settings.
-- `SELECTED_ERAS`: limit downloads to one era, multiple eras, or all eras.
-- `ALLOWED_PORTIONS` and `ALLOWED_QUALITIES`: filter values.
-- `COLUMN_SELECTORS`: mapping for each required field in the sheet.
+- `SHEET_ID` and `SHEET_NAME` control the Google Sheet source.
+- `ARTIST_NAME`, `GENRE`, and `BASE_FOLDER` control the output folder and tags.
+- `SELECTED_ERAS` limits downloads to one era, multiple eras, or all eras.
+- `ALLOWED_PORTIONS` and `ALLOWED_QUALITIES` control which rows are kept.
+- `INVALID_LINK_PLACEHOLDERS` skips rows where the sheet still contains placeholder text.
+- `COLUMN_SELECTORS` maps required fields to either a zero-based column index or an exact header name.
 
-`COLUMN_SELECTORS` values can be either:
+`COLUMN_SELECTORS` accepts either:
 
-- A zero-based column index (example: `0`, `7`, `-1`)
-- An exact column header name (example: `"Era"`, `"Links"`)
-
-This makes it easy to switch between different tracker sheets where column order or names vary.
+- A zero-based column index, including negative indexes like `-1`
+- An exact column header name, such as `Era` or `Links`
 
 `SELECTED_ERAS` accepts:
 
 - `None` to download every era
 - A single string like `"ILCK"`
-- A list/tuple/set of era names like `["ILCK", "NS+"]` or `{ "ILCK", "NS+" }`
+- A list, tuple, or set of era names like `['ILCK', 'NS+']`
+
+## Output
+
+Each matched row is saved into a folder structure like:
+
+```text
+songs/
+  Playboi Carti/
+    Die Lit/
+      song-name.flac
+```
+
+Existing downloads are skipped when the script finds a matching filename already on disk.
+
+## Notes
+
+- Direct audio URLs are downloaded as-is when possible.
+- Supported Imgur page links are scraped for the underlying audio file.
+- Unsupported page links, such as Discord invite pages, are skipped.
+- If no rows match the filters, the script exits after printing a short message.
