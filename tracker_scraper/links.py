@@ -77,12 +77,5 @@ def is_unsupported_page_link(
 
     parsed = urlparse(link.strip())
     domain = parsed.netloc.lower()
-    path = parsed.path.strip("/")
 
-    if domain in normalized_hosts:
-        if domain == "discord.gg":
-            return True
-        if domain == "discord.com" and path.startswith("invite"):
-            return True
-
-    return False
+    return domain in normalized_hosts
