@@ -46,6 +46,7 @@ dist/
 # -----------------------------
 .env
 .env.*
+streamlit_profile.json
 
 # -----------------------------
 # OS/editor noise
