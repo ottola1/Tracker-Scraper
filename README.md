@@ -33,6 +33,26 @@ Run the scraper with:
 python Tracker_Scraper.py
 ```
 
+Run the Streamlit UI with:
+
+```bash
+streamlit run streamlit_app.py
+```
+
+The UI supports the same core workflow as the CLI script:
+
+1. Configure sheet source, output metadata, filtering values, and column selectors.
+2. Preview rows that match your current filters.
+3. Start downloading with progress updates and a live log panel.
+4. Stop an active run cooperatively between files.
+5. Retry only the links that failed in the last run.
+6. Apply WAV to FLAC conversion and metadata tagging during download.
+7. Skip unsupported, placeholder, and already-downloaded rows.
+
+The app also saves your UI settings to `streamlit_profile.json` in the project folder so the next launch restores the same values.
+
+The unsupported page host list is editable from the UI, so you can add or remove hosts without changing code.
+
 ## Configuration
 
 All editable settings live in [tracker_scraper/config.py](tracker_scraper/config.py).

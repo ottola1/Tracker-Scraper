@@ -6,10 +6,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 
-_UNSUPPORTED_PAGE_HOSTS = {
-    "discord.gg",
-    "discord.com",
-}
+DEFAULT_UNSUPPORTED_PAGE_HOSTS = frozenset(
+    {
+        "discord.gg",
+        "discord.com",
+    }
+)
 
 
 def is_placeholder_link(value: Any, invalid_placeholders: Collection[str]) -> bool:
@@ -62,16 +64,22 @@ def is_imgur_page_link(link: Any) -> bool:
     )
 
 
-def is_unsupported_page_link(link: Any) -> bool:
+def is_unsupported_page_link(
+    link: Any,
+    unsupported_hosts: Collection[str] | None = None,
+) -> bool:
     """Return True for links that are known page/invite URLs rather than audio files."""
     if not isinstance(link, str):
         return True
+
+    hosts = unsupported_hosts or DEFAULT_UNSUPPORTED_PAGE_HOSTS
+    normalized_hosts = {str(host).strip().casefold() for host in hosts if str(host).strip()}
 
     parsed = urlparse(link.strip())
     domain = parsed.netloc.lower()
     path = parsed.path.strip("/")
 
-    if domain in _UNSUPPORTED_PAGE_HOSTS:
+    if domain in normalized_hosts:
         if domain == "discord.gg":
             return True
         if domain == "discord.com" and path.startswith("invite"):
