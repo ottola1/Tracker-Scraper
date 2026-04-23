@@ -21,6 +21,7 @@ from tracker_scraper.config import (
     COLUMN_SELECTORS,
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
+    NORMALIZE_MP3_SAMPLE_RATE,
     SELECTED_ERAS,
     SHEET_ID,
     SHEET_NAME,
@@ -37,7 +38,7 @@ from tracker_scraper.links import (
     is_placeholder_link,
     is_unsupported_page_link,
 )
-from tracker_scraper.media import apply_metadata, convert_wav_to_flac
+from tracker_scraper.media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
 from tracker_scraper.naming import clean_filename, clean_song_title, sanitize_folder_name
 from tracker_scraper.sheet import (
     fetch_sheet_data,
@@ -59,6 +60,7 @@ class AppSettings:
     artist_name: str
     genre: str
     base_folder: str
+    normalize_mp3_sample_rate: bool
     selected_eras: list[str] | None
     invalid_link_placeholders: set[str]
     allowed_portions: list[str]
@@ -84,6 +86,7 @@ def _default_profile() -> dict[str, Any]:
         "artist_name": ARTIST_NAME,
         "genre": GENRE,
         "base_folder": BASE_FOLDER,
+        "normalize_mp3_sample_rate": NORMALIZE_MP3_SAMPLE_RATE,
         "selected_eras": [] if SELECTED_ERAS is None else list(SELECTED_ERAS),
         "invalid_link_placeholders": sorted(INVALID_LINK_PLACEHOLDERS),
         "allowed_portions": list(ALLOWED_PORTIONS),
@@ -120,6 +123,7 @@ def _save_profile(settings: AppSettings) -> None:
         "artist_name": settings.artist_name,
         "genre": settings.genre,
         "base_folder": settings.base_folder,
+        "normalize_mp3_sample_rate": settings.normalize_mp3_sample_rate,
         "selected_eras": settings.selected_eras or [],
         "invalid_link_placeholders": sorted(settings.invalid_link_placeholders),
         "allowed_portions": settings.allowed_portions,
@@ -171,6 +175,7 @@ def _initialize_state() -> None:
             st.session_state[key] = value
 
     widget_defaults = {
+        "normalize_mp3_sample_rate": bool(profile["normalize_mp3_sample_rate"]),
         "allowed_portions_text": ", ".join(profile["allowed_portions"]),
         "allowed_qualities_text": ", ".join(profile["allowed_qualities"]),
         "invalid_link_placeholders_text": ", ".join(profile["invalid_link_placeholders"]),
@@ -212,6 +217,7 @@ def _current_settings() -> AppSettings:
         artist_name=str(st.session_state.get("artist_name", ARTIST_NAME)).strip() or "Unknown Artist",
         genre=str(st.session_state.get("genre", GENRE)).strip(),
         base_folder=str(st.session_state.get("base_folder", BASE_FOLDER)).strip() or "songs",
+        normalize_mp3_sample_rate=bool(st.session_state.get("normalize_mp3_sample_rate", NORMALIZE_MP3_SAMPLE_RATE)),
         selected_eras=selected_eras_raw or None,
         invalid_link_placeholders=_normalize_hosts(invalid_placeholders_raw),
         allowed_portions=_parse_csv_list(str(st.session_state.get("allowed_portions_text", ""))),
@@ -236,6 +242,11 @@ def _build_sidebar() -> AppSettings:
     st.sidebar.text_input("Artist", key="artist_name")
     st.sidebar.text_input("Genre", key="genre")
     st.sidebar.text_input("Base Folder", key="base_folder")
+    st.sidebar.checkbox(
+        "Normalize MP3 sample rate to 44100 Hz",
+        key="normalize_mp3_sample_rate",
+        help="Only affects MP3 files, and only if they are not already at 44100 Hz.",
+    )
 
     st.sidebar.subheader("Filters")
     st.sidebar.text_area(
@@ -393,6 +404,8 @@ def _download_rows(
                     break
 
                 save_path = convert_wav_to_flac(save_path)
+                if NORMALIZE_MP3_SAMPLE_RATE:
+                    save_path = normalize_mp3_sample_rate(save_path)
                 apply_metadata(save_path, clean_title, settings.artist_name, era, settings.genre)
                 saved_count += 1
                 log(f"[{index}/{total_rows}] Saved: {save_path}")
@@ -431,6 +444,8 @@ def _download_rows(
                 break
 
             save_path = convert_wav_to_flac(save_path)
+            if NORMALIZE_MP3_SAMPLE_RATE:
+                save_path = normalize_mp3_sample_rate(save_path)
             apply_metadata(save_path, clean_title, settings.artist_name, era, settings.genre)
             saved_count += 1
             log(f"[{index}/{total_rows}] Saved: {save_path}")
@@ -558,6 +573,11 @@ def main() -> None:
     is_running = bool(job and job.thread and job.thread.is_alive())
     if is_running:
         st.info("A download is currently running. You can stop it between files.")
+
+    if settings.normalize_mp3_sample_rate:
+        st.caption("MP3 normalization: enabled, resampling any MP3 files that are not already at 44100 Hz.")
+    else:
+        st.caption("MP3 normalization: disabled.")
 
     controls_left, controls_middle, controls_right, controls_stop = st.columns(4)
 

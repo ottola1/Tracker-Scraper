@@ -1,11 +1,14 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "1zqqdIds1iwnx4lh29iF1IlraeuqfGhxH9qLNlWOnryo"
-SHEET_NAME = "✨Special"
+SHEET_ID = "1J16EyxHqZD4m0VZ6g6SoY_1GC21TU7P2kk9FeteSKvE"
+SHEET_NAME = "✨ Special"
 
-ARTIST_NAME = "Lil Uzi Vert"
+ARTIST_NAME = "Destroy Lonely"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
+
+# When enabled, MP3 files are re-encoded to 44.1 kHz only if they are not already at that sample rate.
+NORMALIZE_MP3_SAMPLE_RATE = True
 
 # Set to None for all eras, a single era name for one album, or a list/tuple/set for multiple eras.
 SELECTED_ERAS = None

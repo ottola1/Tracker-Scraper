@@ -10,6 +10,7 @@ from tracker_scraper.config import (
     COLUMN_SELECTORS,
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
+    NORMALIZE_MP3_SAMPLE_RATE,
     SELECTED_ERAS,
     SHEET_ID,
     SHEET_NAME,
@@ -25,7 +26,7 @@ from tracker_scraper.links import (
     is_placeholder_link,
     is_unsupported_page_link,
 )
-from tracker_scraper.media import apply_metadata, convert_wav_to_flac
+from tracker_scraper.media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
 from tracker_scraper.naming import clean_filename, clean_song_title, sanitize_folder_name
 from tracker_scraper.sheet import (
     fetch_sheet_data,
@@ -164,6 +165,8 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
                     continue
 
                 save_path = convert_wav_to_flac(save_path)
+                if NORMALIZE_MP3_SAMPLE_RATE:
+                    save_path = normalize_mp3_sample_rate(save_path)
                 print(f"Saved: {save_path}\n")
                 apply_metadata(save_path, clean_title, ARTIST_NAME, era, GENRE)
             except Exception as e:
@@ -191,6 +194,8 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
             print(f"[{index}/{total_files}] Downloading {link}")
             download_stream_to_file(link, save_path)
             save_path = convert_wav_to_flac(save_path)
+            if NORMALIZE_MP3_SAMPLE_RATE:
+                save_path = normalize_mp3_sample_rate(save_path)
             print(f"Saved: {save_path}\n")
         except Exception as e:
             print(f"[X] [{index}/{total_files}] Failed to download from {link}: {e}\n")
