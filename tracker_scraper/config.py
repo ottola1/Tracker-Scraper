@@ -1,9 +1,9 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "1ivoRJskby8zykhH_szifY4a1HIQCTnVh6c2WfIfMbkM"
-SHEET_NAME = "⭐ Best Of"
+SHEET_ID = "1zqqdIds1iwnx4lh29iF1IlraeuqfGhxH9qLNlWOnryo"
+SHEET_NAME = "✨Special"
 
-ARTIST_NAME = "Playboi Carti"
+ARTIST_NAME = "Lil Uzi Vert"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
 
