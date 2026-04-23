@@ -243,9 +243,9 @@ def _build_sidebar() -> AppSettings:
     st.sidebar.text_input("Genre", key="genre")
     st.sidebar.text_input("Base Folder", key="base_folder")
     st.sidebar.checkbox(
-        "Normalize MP3 sample rate to 44100 Hz",
+        "Normalize MP3s and lossy M4As to 44100 Hz",
         key="normalize_mp3_sample_rate",
-        help="Only affects MP3 files, and only if they are not already at 44100 Hz.",
+        help="MP3s are only re-encoded if needed. AAC M4A files are converted to MP3. ALAC M4A files are left alone.",
     )
 
     st.sidebar.subheader("Filters")
@@ -575,9 +575,11 @@ def main() -> None:
         st.info("A download is currently running. You can stop it between files.")
 
     if settings.normalize_mp3_sample_rate:
-        st.caption("MP3 normalization: enabled, resampling any MP3 files that are not already at 44100 Hz.")
+        st.caption(
+            "MP3/M4A normalization: enabled, resampling MP3s that are not already at 44100 Hz and converting lossy AAC M4A files to 44100 Hz MP3s."
+        )
     else:
-        st.caption("MP3 normalization: disabled.")
+        st.caption("MP3/M4A normalization: disabled.")
 
     controls_left, controls_middle, controls_right, controls_stop = st.columns(4)
 
