@@ -69,11 +69,15 @@ def build_filtered_rows() -> tuple[pd.DataFrame, dict[str, str]]:
 
     filtered = filter_rows(df, columns, ALLOWED_PORTIONS, ALLOWED_QUALITIES)
 
+    if filtered.empty:
+        print(f"Selected era filter: {format_era_selection(SELECTED_ERAS)}")
+        return filtered, columns
+
     invalid_link_placeholders = normalize_invalid_link_placeholders(INVALID_LINK_PLACEHOLDERS)
-    placeholder_rows = filtered[links_col].astype(str).apply(
+    placeholder_rows = filtered[links_col].astype(str).map(
         lambda link: is_placeholder_link(link, invalid_link_placeholders)
     )
-    placeholder_count = int(placeholder_rows.sum())
+    placeholder_count = int(placeholder_rows.to_numpy(dtype=bool).sum())
     if placeholder_count:
         filtered = filtered[~placeholder_rows].reset_index(drop=True)
         print(

@@ -1,13 +1,14 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "1J16EyxHqZD4m0VZ6g6SoY_1GC21TU7P2kk9FeteSKvE"
-SHEET_NAME = "✨ Special"
+SHEET_ID = "1ivoRJskby8zykhH_szifY4a1HIQCTnVh6c2WfIfMbkM"
+SHEET_NAME = "✨ Special" # often ✨ Special or ⭐ Best Of
 
-ARTIST_NAME = "Destroy Lonely"
+ARTIST_NAME = "Playboi Carti"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
 
 # When enabled, MP3 files are re-encoded to 44.1 kHz only if they are not already at that sample rate.
+# Lossy AAC M4A files are also converted to 44.1 kHz MP3s; ALAC M4A files are left unchanged.
 NORMALIZE_MP3_SAMPLE_RATE = True
 
 # Set to None for all eras, a single era name for one album, or a list/tuple/set for multiple eras.
@@ -15,7 +16,9 @@ SELECTED_ERAS = None
 
 INVALID_LINK_PLACEHOLDERS = {"LINK NEEDED", "TBD", "N/A"}
 
-ALLOWED_PORTIONS = ["OG File", "Full", "Self-Bounce", "Partial"] # Also "Available Length" in some sheets. Adjust as needed.
+ALLOWED_PORTIONS = ["Cut"] # Also "Available Length" in some sheets. Adjust as needed.
+# tmp ["OG File", "Full", "Self-Bounce", "Partial"]
+
 ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless", "Low Quality"]
 
 # Use either a zero-based index (including -1) or an exact header name.
