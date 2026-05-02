@@ -6,6 +6,7 @@ SHEET_NAME = "⭐ Best Of" # often ✨ Special or ⭐ Best Of
 ARTIST_NAME = "Lil Uzi Vert"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
+NEW_FOLDER = "_new"
 
 # When enabled, MP3 files are re-encoded to 44.1 kHz only if they are not already at that sample rate.
 # Lossy AAC M4A files are also converted to 44.1 kHz MP3s; ALAC M4A files are left unchanged.

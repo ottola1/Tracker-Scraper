@@ -1,8 +1,12 @@
 """Filename, folder, and title normalization utilities."""
 
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
+
+
+_AUDIO_EXTENSIONS = {".flac", ".wav", ".mp3", ".m4a", ".ogg"}
 
 
 def sanitize_name(name: Any, max_len: int = 200) -> str:
@@ -47,3 +51,30 @@ def clean_song_title(raw_title: Any) -> str:
     final_title = " ".join(cleaned_lines)
     final_title = re.sub(r"\s+", " ", final_title).strip()
     return final_title
+
+
+def find_existing_audio_file(target_dir: str, filename: str | None) -> str | None:
+    """Return an existing audio file in target_dir that shares the same stem."""
+    if not filename:
+        return None
+
+    target_path = Path(target_dir)
+    if not target_path.exists():
+        return None
+
+    filename_stem = Path(filename).stem
+    for path in target_path.iterdir():
+        if path.is_file() and path.suffix.lower() in _AUDIO_EXTENSIONS and path.stem == filename_stem:
+            return str(path)
+
+    return None
+
+
+def find_existing_audio_file_in_dirs(target_dirs: list[str], filename: str | None) -> str | None:
+    """Return an existing audio file from the first directory that matches the same stem."""
+    for target_dir in target_dirs:
+        existing_path = find_existing_audio_file(target_dir, filename)
+        if existing_path:
+            return existing_path
+
+    return None

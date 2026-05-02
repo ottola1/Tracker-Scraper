@@ -22,6 +22,7 @@ from tracker_scraper.config import (
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
     NORMALIZE_MP3_SAMPLE_RATE,
+    NEW_FOLDER,
     SELECTED_ERAS,
     SHEET_ID,
     SHEET_NAME,
@@ -39,7 +40,12 @@ from tracker_scraper.links import (
     is_unsupported_page_link,
 )
 from tracker_scraper.media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
-from tracker_scraper.naming import clean_filename, clean_song_title, sanitize_folder_name
+from tracker_scraper.naming import (
+    clean_filename,
+    clean_song_title,
+    find_existing_audio_file_in_dirs,
+    sanitize_folder_name,
+)
 from tracker_scraper.sheet import (
     fetch_sheet_data,
     filter_rows,
@@ -336,7 +342,8 @@ def _download_rows(
     total_rows = len(rows)
     artist_folder = sanitize_folder_name(settings.artist_name)
     artist_dir = os.path.join(settings.base_folder, artist_folder)
-    os.makedirs(artist_dir, exist_ok=True)
+    new_dir = os.path.join(artist_dir, NEW_FOLDER)
+    os.makedirs(new_dir, exist_ok=True)
 
     logs: list[str] = []
     saved_count = 0
@@ -370,16 +377,14 @@ def _download_rows(
             log(f"[{index}/{total_rows}] Skipped empty link for: {clean_title}")
             continue
 
-        target_dir = os.path.join(artist_dir, era)
+        target_dir = os.path.join(new_dir, era)
+        legacy_dir = os.path.join(artist_dir, era)
         os.makedirs(target_dir, exist_ok=True)
+        os.makedirs(legacy_dir, exist_ok=True)
 
         if is_imgur_page_link(link):
             title_hint = clean_filename(clean_title)
-            possible_existing = [
-                os.path.join(target_dir, f"{title_hint}{ext}")
-                for ext in [".flac", ".wav", ".mp3", ".m4a", ".ogg"]
-            ]
-            existing_path = next((path for path in possible_existing if os.path.exists(path)), None)
+            existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], title_hint)
             if existing_path:
                 skipped_count += 1
                 log(f"[{index}/{total_rows}] Already downloaded: {existing_path}")
@@ -427,12 +432,13 @@ def _download_rows(
             log(f"[{index}/{total_rows}] Skipping non-audio or unsupported link: {link}")
             continue
 
-        save_path = os.path.join(target_dir, filename)
-        flac_check = os.path.splitext(save_path)[0] + ".flac"
-        if os.path.exists(save_path) or os.path.exists(flac_check):
+        existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], filename)
+        if existing_path:
             skipped_count += 1
-            log(f"[{index}/{total_rows}] Already downloaded: {save_path}")
+            log(f"[{index}/{total_rows}] Already downloaded: {existing_path}")
             continue
+
+        save_path = os.path.join(target_dir, filename)
 
         try:
             log(f"[{index}/{total_rows}] Downloading {link}")
