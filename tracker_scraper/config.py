@@ -1,9 +1,9 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "1ivoRJskby8zykhH_szifY4a1HIQCTnVh6c2WfIfMbkM"
-SHEET_NAME = "✨ Special" # often ✨ Special or ⭐ Best Of
+SHEET_ID = "1zqqdIds1iwnx4lh29iF1IlraeuqfGhxH9qLNlWOnryo"
+SHEET_NAME = "⭐ Best Of" # often ✨ Special or ⭐ Best Of
 
-ARTIST_NAME = "Playboi Carti"
+ARTIST_NAME = "Lil Uzi Vert"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
 
@@ -16,10 +16,10 @@ SELECTED_ERAS = None
 
 INVALID_LINK_PLACEHOLDERS = {"LINK NEEDED", "TBD", "N/A"}
 
-ALLOWED_PORTIONS = ["Cut"] # Also "Available Length" in some sheets. Adjust as needed.
+ALLOWED_PORTIONS = ["Cut", "OG File", "Full", "Self-Bounce", "Partial"] # Also "Available Length" in some sheets. Adjust as needed.
 # tmp ["OG File", "Full", "Self-Bounce", "Partial"]
 
-ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless", "Low Quality"]
+ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless"]
 
 # Use either a zero-based index (including -1) or an exact header name.
 COLUMN_SELECTORS = {
