@@ -12,6 +12,9 @@ NEW_FOLDER = "_new"
 # Lossy AAC M4A files are also converted to 44.1 kHz MP3s; ALAC M4A files are left unchanged.
 NORMALIZE_MP3_SAMPLE_RATE = True
 
+# Number of concurrent downloads to use when running in parallel mode.
+DOWNLOAD_WORKERS = 4
+
 # Set to None for all eras, a single era name for one album, or a list/tuple/set for multiple eras.
 SELECTED_ERAS = None
 

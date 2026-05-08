@@ -11,6 +11,7 @@ from tracker_scraper.config import (
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
     NORMALIZE_MP3_SAMPLE_RATE,
+    DOWNLOAD_WORKERS,
     NEW_FOLDER,
     SELECTED_ERAS,
     SHEET_ID,
@@ -43,12 +44,6 @@ from tracker_scraper.sheet import (
     normalize_invalid_link_placeholders,
 )
 from tracker_scraper.engine import download_rows
-from tracker_scraper.config import (
-    ARTIST_NAME,
-    GENRE,
-    BASE_FOLDER,
-    NORMALIZE_MP3_SAMPLE_RATE,
-)
 
 
 def _truncate_label(value: str, max_length: int = 35) -> str:
@@ -153,6 +148,7 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
         artist_name = ARTIST_NAME
         genre = GENRE
         base_folder = BASE_FOLDER
+        download_workers = DOWNLOAD_WORKERS
         normalize_mp3_sample_rate = NORMALIZE_MP3_SAMPLE_RATE
 
     settings = _Settings()

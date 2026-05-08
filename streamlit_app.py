@@ -19,6 +19,7 @@ from tracker_scraper.config import (
     ARTIST_NAME,
     BASE_FOLDER,
     COLUMN_SELECTORS,
+    DOWNLOAD_WORKERS,
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
     NORMALIZE_MP3_SAMPLE_RATE,
@@ -67,6 +68,7 @@ class AppSettings:
     artist_name: str
     genre: str
     base_folder: str
+    download_workers: int
     normalize_mp3_sample_rate: bool
     selected_eras: list[str] | None
     invalid_link_placeholders: set[str]
@@ -93,6 +95,7 @@ def _default_profile() -> dict[str, Any]:
         "artist_name": ARTIST_NAME,
         "genre": GENRE,
         "base_folder": BASE_FOLDER,
+        "download_workers": DOWNLOAD_WORKERS,
         "normalize_mp3_sample_rate": NORMALIZE_MP3_SAMPLE_RATE,
         "selected_eras": [] if SELECTED_ERAS is None else list(SELECTED_ERAS),
         "invalid_link_placeholders": sorted(INVALID_LINK_PLACEHOLDERS),
@@ -130,6 +133,7 @@ def _save_profile(settings: AppSettings) -> None:
         "artist_name": settings.artist_name,
         "genre": settings.genre,
         "base_folder": settings.base_folder,
+        "download_workers": settings.download_workers,
         "normalize_mp3_sample_rate": settings.normalize_mp3_sample_rate,
         "selected_eras": settings.selected_eras or [],
         "invalid_link_placeholders": sorted(settings.invalid_link_placeholders),
@@ -224,6 +228,7 @@ def _current_settings() -> AppSettings:
         artist_name=str(st.session_state.get("artist_name", ARTIST_NAME)).strip() or "Unknown Artist",
         genre=str(st.session_state.get("genre", GENRE)).strip(),
         base_folder=str(st.session_state.get("base_folder", BASE_FOLDER)).strip() or "songs",
+        download_workers=max(1, int(st.session_state.get("download_workers", DOWNLOAD_WORKERS))),
         normalize_mp3_sample_rate=bool(st.session_state.get("normalize_mp3_sample_rate", NORMALIZE_MP3_SAMPLE_RATE)),
         selected_eras=selected_eras_raw or None,
         invalid_link_placeholders=_normalize_hosts(invalid_placeholders_raw),
@@ -249,6 +254,14 @@ def _build_sidebar() -> AppSettings:
     st.sidebar.text_input("Artist", key="artist_name")
     st.sidebar.text_input("Genre", key="genre")
     st.sidebar.text_input("Base Folder", key="base_folder")
+    st.sidebar.number_input(
+        "Download Workers",
+        min_value=1,
+        max_value=16,
+        step=1,
+        key="download_workers",
+        help="Set to 1 for sequential downloads, or a small number like 3-5 for bounded parallelism.",
+    )
     st.sidebar.checkbox(
         "Normalize MP3s and lossy M4As to 44100 Hz",
         key="normalize_mp3_sample_rate",
