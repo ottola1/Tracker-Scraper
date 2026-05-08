@@ -148,16 +148,31 @@ def get_filename_from_link(link: str) -> str | None:
 
 def download_stream_to_file(link: str, save_path: str) -> None:
     """Stream a URL response body directly to disk."""
-    with requests.get(link, stream=True, timeout=(5, 30)) as response:
-        response.raise_for_status()
-        content_type = response.headers.get("Content-Type", "")
-        content_disposition = response.headers.get("Content-Disposition", "")
+    temp_path = save_path + ".part"
+    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+    try:
+        with requests.get(link, stream=True, timeout=(5, 30)) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "")
+            content_disposition = response.headers.get("Content-Disposition", "")
 
-        if not _looks_like_audio_content(content_type, content_disposition, response.url):
-            raise ValueError(
-                f"Unsupported non-audio response: {content_type or 'unknown content type'}"
-            )
+            if not _looks_like_audio_content(content_type, content_disposition, response.url):
+                raise ValueError(
+                    f"Unsupported non-audio response: {content_type or 'unknown content type'}"
+                )
 
-        with open(save_path, "wb") as file_handle:
-            for chunk in response.iter_content(chunk_size=8192):
-                file_handle.write(chunk)
+            with open(temp_path, "wb") as file_handle:
+                for chunk in response.iter_content(chunk_size=8192):
+                    if chunk:
+                        file_handle.write(chunk)
+
+        # final atomic replace
+        os.replace(temp_path, save_path)
+    except Exception:
+        # cleanup partial file if anything went wrong
+        try:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        except Exception:
+            pass
+        raise

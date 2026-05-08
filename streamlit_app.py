@@ -54,6 +54,7 @@ from tracker_scraper.sheet import (
     normalize_era_selection,
     normalize_invalid_link_placeholders,
 )
+from tracker_scraper.engine import download_rows
 
 
 PROFILE_FILE = os.path.join(os.path.dirname(__file__), "streamlit_profile.json")
@@ -335,148 +336,10 @@ def _download_rows(
     settings: AppSettings,
     job: DownloadJob,
 ) -> dict[str, Any]:
-    era_col = columns["era"]
-    links_col = columns["links"]
-    name_col = columns["name"]
-
-    total_rows = len(rows)
-    artist_folder = sanitize_folder_name(settings.artist_name)
-    artist_dir = os.path.join(settings.base_folder, artist_folder)
-    new_dir = os.path.join(artist_dir, NEW_FOLDER)
-    os.makedirs(new_dir, exist_ok=True)
-
-    logs: list[str] = []
-    saved_count = 0
-    skipped_count = 0
-    failed_count = 0
-    failed_records: list[dict[str, Any]] = []
-    cancelled = False
-
-    def log(message: str) -> None:
-        logs.append(message)
-        _emit(job, "log", message=message)
-
-    _emit(job, "progress", current=0, total=total_rows)
-    log(f"Starting run for {total_rows} rows: {job.label}")
-
-    for index, (_, row) in enumerate(rows.iterrows(), start=1):
-        if job.cancel_event.is_set():
-            cancelled = True
-            log("Cancellation requested. Stopping before the next row.")
-            break
-
-        _emit(job, "progress", current=index - 1, total=total_rows)
-
-        era = sanitize_folder_name(str(row[era_col]))
-        link = fix_link(str(row[links_col]).strip())
-        raw_title = str(row[name_col])
-        clean_title = clean_song_title(raw_title)
-
-        if not link:
-            skipped_count += 1
-            log(f"[{index}/{total_rows}] Skipped empty link for: {clean_title}")
-            continue
-
-        target_dir = os.path.join(new_dir, era)
-        legacy_dir = os.path.join(artist_dir, era)
-        os.makedirs(target_dir, exist_ok=True)
-        os.makedirs(legacy_dir, exist_ok=True)
-
-        if is_imgur_page_link(link):
-            title_hint = clean_filename(clean_title)
-            existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], title_hint)
-            if existing_path:
-                skipped_count += 1
-                log(f"[{index}/{total_rows}] Already downloaded: {existing_path}")
-                continue
-
-            try:
-                log(f"[{index}/{total_rows}] Resolving Imgur page: {link}")
-                save_path = download_imgur_page_music(
-                    link,
-                    target_dir=target_dir,
-                    filename_hint=title_hint,
-                )
-                if not save_path:
-                    failed_count += 1
-                    failed_records.append(row.to_dict())
-                    log(f"[X] [{index}/{total_rows}] Failed to resolve Imgur link: {link}")
-                    continue
-
-                if job.cancel_event.is_set():
-                    cancelled = True
-                    log("Cancellation requested after resolving Imgur page.")
-                    break
-
-                save_path = convert_wav_to_flac(save_path)
-                if NORMALIZE_MP3_SAMPLE_RATE:
-                    save_path = normalize_mp3_sample_rate(save_path)
-                apply_metadata(save_path, clean_title, settings.artist_name, era, settings.genre)
-                saved_count += 1
-                log(f"[{index}/{total_rows}] Saved: {save_path}")
-            except Exception as exc:
-                failed_count += 1
-                failed_records.append(row.to_dict())
-                log(f"[X] [{index}/{total_rows}] Failed Imgur download: {exc}")
-
-            continue
-
-        if is_unsupported_page_link(link, settings.unsupported_page_hosts):
-            skipped_count += 1
-            log(f"[{index}/{total_rows}] Skipping unsupported link: {link}")
-            continue
-
-        filename = clean_filename(get_filename_from_link(link))
-        if not filename:
-            skipped_count += 1
-            log(f"[{index}/{total_rows}] Skipping non-audio or unsupported link: {link}")
-            continue
-
-        existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], filename)
-        if existing_path:
-            skipped_count += 1
-            log(f"[{index}/{total_rows}] Already downloaded: {existing_path}")
-            continue
-
-        save_path = os.path.join(target_dir, filename)
-
-        try:
-            log(f"[{index}/{total_rows}] Downloading {link}")
-            download_stream_to_file(link, save_path)
-
-            if job.cancel_event.is_set():
-                cancelled = True
-                log("Cancellation requested after download completed.")
-                break
-
-            save_path = convert_wav_to_flac(save_path)
-            if NORMALIZE_MP3_SAMPLE_RATE:
-                save_path = normalize_mp3_sample_rate(save_path)
-            apply_metadata(save_path, clean_title, settings.artist_name, era, settings.genre)
-            saved_count += 1
-            log(f"[{index}/{total_rows}] Saved: {save_path}")
-        except Exception as exc:
-            failed_count += 1
-            failed_records.append(row.to_dict())
-            log(f"[X] [{index}/{total_rows}] Failed download: {exc}")
-
-    _emit(job, "progress", current=total_rows if not cancelled else max(0, saved_count + skipped_count + failed_count), total=total_rows)
-
-    summary = {
-        "label": job.label,
-        "saved": saved_count,
-        "skipped": skipped_count,
-        "failed": failed_count,
-        "cancelled": cancelled,
-        "total_rows": total_rows,
-        "failed_records": failed_records,
-        "log_lines": logs,
-    }
-    log(
-        "Run complete. "
-        f"Saved: {saved_count} | Skipped: {skipped_count} | Failed: {failed_count}"
-        + (" | Cancelled" if cancelled else "")
-    )
+    # Delegate to shared engine and adapt returned summary to include job label where used by UI.
+    summary = download_rows(rows, columns, settings=settings, job=job)
+    summary["label"] = job.label if getattr(job, "label", None) else summary.get("label")
+    # Put the engine logs through the UI queue as well (engine already emitted logs),
     return summary
 
 

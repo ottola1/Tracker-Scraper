@@ -42,6 +42,13 @@ from tracker_scraper.sheet import (
     normalize_era_selection,
     normalize_invalid_link_placeholders,
 )
+from tracker_scraper.engine import download_rows
+from tracker_scraper.config import (
+    ARTIST_NAME,
+    GENRE,
+    BASE_FOLDER,
+    NORMALIZE_MP3_SAMPLE_RATE,
+)
 
 
 def _truncate_label(value: str, max_length: int = 35) -> str:
@@ -140,77 +147,19 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
     new_dir = os.path.join(artist_dir, NEW_FOLDER)
     os.makedirs(new_dir, exist_ok=True)
 
-    for i, row in filtered.iterrows():
-        index = i + 1
-        era = sanitize_folder_name(str(row[era_col]))
-        link = fix_link(str(row[links_col]).strip())
-        raw_title = str(row[name_col])
-        clean_title = clean_song_title(raw_title)
+    # Delegate the work to the shared engine so CLI and UI behave the same.
+    # Create a minimal settings-like object for the engine to consume.
+    class _Settings:
+        artist_name = ARTIST_NAME
+        genre = GENRE
+        base_folder = BASE_FOLDER
+        normalize_mp3_sample_rate = NORMALIZE_MP3_SAMPLE_RATE
 
-        if not link:
-            continue
-
-        target_dir = os.path.join(new_dir, era)
-        legacy_dir = os.path.join(artist_dir, era)
-        os.makedirs(target_dir, exist_ok=True)
-        os.makedirs(legacy_dir, exist_ok=True)
-
-        if is_imgur_page_link(link):
-            title_hint = clean_filename(clean_title)
-            existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], title_hint)
-            if existing_path:
-                print(f"[{index}/{total_files}] Already downloaded: {existing_path}")
-                continue
-
-            try:
-                print(f"[{index}/{total_files}] Resolving Imgur page: {link}")
-                save_path = download_imgur_page_music(
-                    link,
-                    target_dir=target_dir,
-                    filename_hint=title_hint,
-                )
-                if not save_path:
-                    print(f"[X] [{index}/{total_files}] Failed to resolve Imgur link: {link}\n")
-                    continue
-
-                save_path = convert_wav_to_flac(save_path)
-                if NORMALIZE_MP3_SAMPLE_RATE:
-                    save_path = normalize_mp3_sample_rate(save_path)
-                print(f"Saved: {save_path}\n")
-                apply_metadata(save_path, clean_title, ARTIST_NAME, era, GENRE)
-            except Exception as e:
-                print(f"[X] [{index}/{total_files}] Failed to download from {link}: {e}\n")
-
-            continue
-
-        if is_unsupported_page_link(link):
-            print(f"[{index}/{total_files}] Skipping unsupported link: {link}")
-            continue
-
-        filename = clean_filename(get_filename_from_link(link))
-        if not filename:
-            print(f"[{index}/{total_files}] Skipping non-audio or unsupported link: {link}")
-            continue
-
-        existing_path = find_existing_audio_file_in_dirs([target_dir, legacy_dir], filename)
-        if existing_path:
-            print(f"[{index}/{total_files}] Already downloaded: {existing_path}")
-            continue
-
-        save_path = os.path.join(target_dir, filename)
-
-        try:
-            print(f"[{index}/{total_files}] Downloading {link}")
-            download_stream_to_file(link, save_path)
-            save_path = convert_wav_to_flac(save_path)
-            if NORMALIZE_MP3_SAMPLE_RATE:
-                save_path = normalize_mp3_sample_rate(save_path)
-            print(f"Saved: {save_path}\n")
-        except Exception as e:
-            print(f"[X] [{index}/{total_files}] Failed to download from {link}: {e}\n")
-            continue
-
-        apply_metadata(save_path, clean_title, ARTIST_NAME, era, GENRE)
+    settings = _Settings()
+    result = download_rows(filtered, columns, settings=settings, job=None)
+    print(
+        f"Saved: {result.get('saved', 0)} | Skipped: {result.get('skipped', 0)} | Failed: {result.get('failed', 0)}"
+    )
 
 
 def main() -> None:
