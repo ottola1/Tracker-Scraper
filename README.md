@@ -1,17 +1,18 @@
 # Tracker Scraper
 
-Downloads songs from a Google Sheets tracker, normalizes file names, converts WAV files to FLAC, and writes basic metadata tags into the saved audio files.
+Downloads songs from a Google Sheets tracker, normalizes file names, converts WAV files to FLAC when needed, and writes basic metadata tags into the saved audio files.
 
 ## What it does
 
 The current workflow is:
 
 1. Load the tracker sheet from Google Sheets as CSV.
-2. Resolve the configured columns for era, title, portion, quality, and links.
+2. Resolve the configured columns for era, name, portion, quality, and links.
 3. Filter rows by allowed portions, allowed qualities, placeholder links, and optional era selection.
 4. Download direct audio URLs or resolve supported Imgur page links.
-5. Convert WAV files to FLAC when needed.
-6. Tag the output with title, artist, album, and genre metadata.
+5. Skip unsupported page links and files that already exist on disk.
+6. Convert WAV files to FLAC when needed and normalize MP3/M4A audio when enabled.
+7. Tag the output with title, artist, album, and genre metadata.
 
 Files are saved under `songs/<artist>/<era>/` by default.
 
@@ -39,17 +40,17 @@ Run the Streamlit UI with:
 streamlit run streamlit_app.py
 ```
 
-The UI supports the same core workflow as the CLI script:
+The CLI prints a short error message and exits cleanly if the sheet name or column selectors are wrong.
+
+The Streamlit UI supports the same core workflow as the CLI script:
 
 1. Configure sheet source, output metadata, filtering values, and column selectors.
-2. Preview rows that match your current filters.
+2. Preview rows that match your current filters before starting a run.
 3. Start downloading with progress updates and a live log panel.
 4. Stop an active run cooperatively between files.
 5. Retry only the links that failed in the last run.
-6. Apply WAV to FLAC conversion and metadata tagging during download.
-7. Skip unsupported, placeholder, and already-downloaded rows.
-
-The app also saves your UI settings to `streamlit_profile.json` in the project folder so the next launch restores the same values.
+6. Skip unsupported, placeholder, and already-downloaded rows.
+7. Save the current UI settings to `streamlit_profile.json` so the next launch restores them.
 
 The unsupported page host list is editable from the UI, so you can add or remove hosts without changing code.
 
@@ -62,6 +63,8 @@ All editable settings live in [tracker_scraper/config.py](tracker_scraper/config
 - `SELECTED_ERAS` limits downloads to one era, multiple eras, or all eras.
 - `ALLOWED_PORTIONS` and `ALLOWED_QUALITIES` control which rows are kept.
 - `INVALID_LINK_PLACEHOLDERS` skips rows where the sheet still contains placeholder text.
+- `NORMALIZE_MP3_SAMPLE_RATE` enables 44.1 kHz normalization for MP3s and lossy M4A files.
+- `DOWNLOAD_WORKERS` controls bounded parallel downloads in the shared engine.
 - `COLUMN_SELECTORS` maps required fields to either a zero-based column index or an exact header name.
 
 `COLUMN_SELECTORS` accepts either:
@@ -75,14 +78,16 @@ All editable settings live in [tracker_scraper/config.py](tracker_scraper/config
 - A single string like `"ILCK"`
 - A list, tuple, or set of era names like `['ILCK', 'NS+']`
 
+`SHEET_NAME` is often something like `✨Special` or `⭐ Best Of`, depending on the tracker tab name.
+
 ## Output
 
 Each matched row is saved into a folder structure like:
 
 ```text
 songs/
-  Playboi Carti/
-    Die Lit/
+  Lil Uzi Vert/
+    Eternal Atake [V1]/
       song-name.flac
 ```
 
@@ -94,3 +99,4 @@ Existing downloads are skipped when the script finds a matching filename already
 - Supported Imgur page links are scraped for the underlying audio file.
 - Unsupported page links, such as Discord invite pages, are skipped.
 - If no rows match the filters, the script exits after printing a short message.
+- If the sheet loads but the configured columns do not resolve, the script prints a concise configuration error and exits.
