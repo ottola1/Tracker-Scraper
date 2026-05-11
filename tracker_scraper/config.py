@@ -1,7 +1,7 @@
 """Central configuration for the tracker scraper workflow."""
 
 SHEET_ID = "1zqqdIds1iwnx4lh29iF1IlraeuqfGhxH9qLNlWOnryo"
-SHEET_NAME = "⭐ Best Of" # often ✨ Special or ⭐ Best Of
+SHEET_NAME = "✨Special" # often ✨ Special or ⭐ Best Of
 
 ARTIST_NAME = "Lil Uzi Vert"
 GENRE = "Hip-Hop"

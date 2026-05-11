@@ -160,11 +160,17 @@ def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
 
 def main() -> None:
     """Run the full tracker scraping workflow."""
-    filtered, columns = build_filtered_rows()
-    if not confirm_downloads(filtered, columns):
-        raise SystemExit
-    process_downloads(filtered, columns)
-    print("Script finished.")
+    try:
+        filtered, columns = build_filtered_rows()
+        if not confirm_downloads(filtered, columns):
+            raise SystemExit
+        process_downloads(filtered, columns)
+        print("Script finished.")
+    except SystemExit:
+        raise
+    except Exception as exc:
+        print(f"Error: {exc}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

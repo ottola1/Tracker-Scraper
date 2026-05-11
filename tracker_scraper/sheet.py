@@ -45,13 +45,18 @@ def get_column_mapping(
     column_selectors: Mapping[str, int | str],
 ) -> dict[str, str]:
     """Build a normalized mapping for required data fields to concrete columns."""
-    return {
-        "era": resolve_column_name(dataframe, column_selectors["era"], "era"),
-        "name": resolve_column_name(dataframe, column_selectors["name"], "name"),
-        "portion": resolve_column_name(dataframe, column_selectors["portion"], "portion"),
-        "quality": resolve_column_name(dataframe, column_selectors["quality"], "quality"),
-        "links": resolve_column_name(dataframe, column_selectors["links"], "links"),
-    }
+    try:
+        return {
+            "era": resolve_column_name(dataframe, column_selectors["era"], "era"),
+            "name": resolve_column_name(dataframe, column_selectors["name"], "name"),
+            "portion": resolve_column_name(dataframe, column_selectors["portion"], "portion"),
+            "quality": resolve_column_name(dataframe, column_selectors["quality"], "quality"),
+            "links": resolve_column_name(dataframe, column_selectors["links"], "links"),
+        }
+    except ValueError as exc:
+        raise ValueError(
+            "Unable to resolve the configured sheet columns. Check SHEET_NAME and COLUMN_SELECTORS in tracker_scraper/config.py."
+        ) from exc
 
 
 def normalize_era_selection(selection: Any) -> set[str] | None:
