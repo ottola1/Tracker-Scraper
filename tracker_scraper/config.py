@@ -1,9 +1,9 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "1zqqdIds1iwnx4lh29iF1IlraeuqfGhxH9qLNlWOnryo"
-SHEET_NAME = "✨Special" # often ✨ Special or ⭐ Best Of
+SHEET_ID = "12xUUfE7amSKb7S3dNc4AHbRdViOdRU_KwSkASOANqv0"
+SHEET_NAME = "⭐Best Of" # often ✨ Special or ⭐ Best Of
 
-ARTIST_NAME = "Lil Uzi Vert"
+ARTIST_NAME = "Che"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
 NEW_FOLDER = "_new"
@@ -29,7 +29,7 @@ ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless"]
 COLUMN_SELECTORS = {
     "era": 0,
     "name": 1,
-    "portion": 7, # Portion or Available Length in some sheets
-    "quality": 8,
+    "portion": 6, # Portion or Available Length in some sheets
+    "quality": 7,
     "links": -1,
 }

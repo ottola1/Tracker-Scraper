@@ -2,6 +2,7 @@
 # Project outputs
 # -----------------------------
 songs/
+/project-notes/
 
 # -----------------------------
 # Python cache and bytecode
