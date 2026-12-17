@@ -13,21 +13,13 @@ from urllib.parse import unquote, urlparse
 import requests
 from filelock import FileLock
 
-from .naming import find_existing_audio_file_in_dirs, sanitize_name
-
-
-_AUDIO_EXTENSIONS = {".flac", ".m4a", ".mp3", ".ogg", ".wav"}
-
-
-def _safe_filename(name: str) -> str:
-    """Return a sanitized filename-safe value."""
-    return sanitize_name(name, max_len=200)
+from .naming import AUDIO_EXTENSIONS, clean_filename, find_existing_audio_file_in_dirs
 
 
 def _has_audio_extension(value: str | None) -> bool:
     if not value:
         return False
-    return os.path.splitext(value.lower())[1] in _AUDIO_EXTENSIONS
+    return os.path.splitext(value.lower())[1] in AUDIO_EXTENSIONS
 
 
 def _looks_like_audio_content(content_type: str, content_disposition: str, url: str) -> bool:
@@ -104,10 +96,10 @@ def _download_audio_response(
     if not _looks_like_audio_content(content_type, content_disposition, response.url):
         raise ValueError(f"Unsupported non-audio response: {content_type or 'unknown content type'}")
 
-    filename = _safe_filename(_response_filename(response))
+    filename = clean_filename(_response_filename(response))
 
     if filename_hint:
-        hint = _safe_filename(filename_hint)
+        hint = clean_filename(filename_hint)
         _, scraped_ext = os.path.splitext(filename)
         filename = hint if _has_audio_extension(hint) else f"{hint}{scraped_ext}"
 
@@ -204,9 +196,9 @@ def get_filename_from_link(link: str, session: requests.Session | None = None) -
                 ):
                     return None
 
-                return _safe_filename(_response_filename(response))
+                return clean_filename(_response_filename(response))
         except Exception:
-            return _safe_filename(os.path.basename(link.rstrip("/")))
+            return clean_filename(os.path.basename(link.rstrip("/")))
 
 
 def download_stream_to_file(

@@ -18,10 +18,9 @@ from requests.adapters import HTTPAdapter
 
 from . import config
 from .covers import list_covers, match_cover
-from .media import apply_cover
 from .download import download_imgur_page_music, download_stream_to_file, publish_new, track_lock
 from .links import fix_link, is_imgur_page_link, is_unsupported_page_link
-from .media import StepResult, apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
+from .media import StepResult, apply_cover, apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
 from .naming import clean_filename, clean_song_title, sanitize_folder_name
 
 
@@ -265,13 +264,17 @@ def download_rows(rows: pd.DataFrame, columns: dict[str, str], settings: Any = N
         workers = 1
 
     files = list_covers(artist) if getattr(settings, "use_covers", config.USE_COVERS) else []
-    covers = {era: match_cover(era, files) for era in rows[columns["era"]].astype(str).unique()}
+    eras = {}
     items = []
-    for row in rows.to_dict(orient="records"):
-        links = tuple(line.strip() for line in str(row[columns["links"]]).splitlines()
-                      if line.strip().startswith(("http://", "https://")))
-        track = Track(clean_song_title(str(row[columns["name"]])), artist,
-                      sanitize_folder_name(str(row[columns["era"]])), genre,
-                      artist_dir, normalize, hosts, links, covers[str(row[columns["era"]])])
+    fields = [columns[key] for key in ("era", "name", "links")]
+    for era, name, raw_links in rows[fields].itertuples(index=False, name=None):
+        era = str(era)
+        if era not in eras:
+            eras[era] = sanitize_folder_name(era), match_cover(era, files) if files else None
+        folder, cover = eras[era]
+        links = tuple(line for line in map(str.strip, str(raw_links).splitlines())
+                      if line.startswith(("http://", "https://")))
+        track = Track(clean_song_title(str(name)), artist, folder, genre,
+                      artist_dir, normalize, hosts, links, cover)
         items.append(RowResult(track))
     return _run(items, workers, job)

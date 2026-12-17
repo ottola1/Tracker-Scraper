@@ -36,7 +36,7 @@ def resolve_column_name(dataframe: pd.DataFrame, selector: int | str, field_name
 
     raise ValueError(
         f"Invalid column selector for '{field_name}': {selector}. "
-        "Use a column name or column index in Tracker_Scraper.py."
+        "Use a column name or column index in tracker_scraper/config.py."
     )
 
 
@@ -47,13 +47,10 @@ def get_column_mapping(
     """Build a normalized mapping for required data fields to concrete columns."""
     try:
         return {
-            "era": resolve_column_name(dataframe, column_selectors["era"], "era"),
-            "name": resolve_column_name(dataframe, column_selectors["name"], "name"),
-            "portion": resolve_column_name(dataframe, column_selectors["portion"], "portion"),
-            "quality": resolve_column_name(dataframe, column_selectors["quality"], "quality"),
-            "links": resolve_column_name(dataframe, column_selectors["links"], "links"),
+            field: resolve_column_name(dataframe, column_selectors[field], field)
+            for field in ("era", "name", "portion", "quality", "links")
         }
-    except ValueError as exc:
+    except (KeyError, ValueError) as exc:
         raise ValueError(
             "Unable to resolve the configured sheet columns. Check SHEET_NAME and COLUMN_SELECTORS in tracker_scraper/config.py."
         ) from exc
@@ -105,21 +102,43 @@ def filter_rows(
     allowed_qualities: Iterable[str],
 ) -> pd.DataFrame:
     """Apply null/quality/portion/link presence filtering to sheet rows."""
-    era_col = columns["era"]
-    portion_col = columns["portion"]
-    quality_col = columns["quality"]
-    links_col = columns["links"]
+    era = df[columns["era"]]
+    links = df[columns["links"]]
+    portion = df[columns["portion"]]
+    quality = df[columns["quality"]]
+    keep = (
+        portion.notna() & quality.notna()
+        & portion.isin(allowed_portions) & quality.isin(allowed_qualities)
+        & era.notna() & links.notna()
+        & era.astype(str).str.strip().ne("") & links.astype(str).str.strip().ne("")
+    )
+    return df.loc[keep].reset_index(drop=True)
 
-    df = df.dropna(subset=[era_col, links_col, portion_col, quality_col])
 
-    filtered = df[
-        df[portion_col].isin(allowed_portions)
-        & df[quality_col].isin(allowed_qualities)
-    ]
-
-    filtered = filtered[
-        (filtered[era_col].astype(str).str.strip() != "")
-        & (filtered[links_col].astype(str).str.strip() != "")
-    ].reset_index(drop=True)
-
-    return filtered
+def load_filtered_rows(
+    sheet_id: str,
+    sheet_name: str,
+    selectors: Mapping[str, int | str],
+    portions: Iterable[str],
+    qualities: Iterable[str],
+    placeholders: Iterable[str],
+    selected_eras: Any,
+) -> tuple[pd.DataFrame, dict[str, str], dict[str, int]]:
+    """Count placeholders before applying the optional era selection in both interfaces."""
+    df = fetch_sheet_data(sheet_id, sheet_name)
+    columns = get_column_mapping(df, selectors)
+    rows = filter_rows(df, columns, portions, qualities)
+    invalid = normalize_invalid_link_placeholders(placeholders)
+    skip = rows[columns["links"]].astype(str).str.strip().str.casefold().isin(invalid)
+    placeholder_count = int(skip.sum())
+    eras = normalize_era_selection(selected_eras)
+    if eras:
+        skip |= ~rows[columns["era"]].astype(str).str.strip().str.casefold().isin(eras)
+    if placeholder_count or eras:
+        rows = rows.loc[~skip].reset_index(drop=True)
+    stats = {
+        "loaded_rows": len(df),
+        "filtered_rows": len(rows),
+        "placeholder_skipped": placeholder_count,
+    }
+    return rows, columns, stats

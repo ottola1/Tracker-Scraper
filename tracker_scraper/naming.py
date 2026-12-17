@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import unquote
 
 
-_AUDIO_EXTENSIONS = {".flac", ".wav", ".mp3", ".m4a", ".ogg"}
+AUDIO_EXTENSIONS = (".flac", ".mp3", ".m4a", ".ogg", ".wav")
 
 
 def sanitize_name(name: Any, max_len: int = 200) -> str:
@@ -67,11 +67,23 @@ def find_existing_audio_file(target_dir: str, filename: str | None) -> str | Non
     if exact.is_file():
         return str(exact)
 
-    filename_stem = os.path.normcase(Path(filename).stem)
+    # Windows resolves mixed-case extensions directly. On case-sensitive
+    # systems keep scanning so names like Song.Mp3 are still recognized.
+    if os.name == "nt":
+        for extension in AUDIO_EXTENSIONS:
+            candidate = target_path / (exact.stem + extension)
+            if candidate != exact and candidate.is_file():
+                # Preserve the spelling stored on disk in conflict reports.
+                if candidate.is_symlink():
+                    return str(candidate)
+                return str(target_path / candidate.resolve().name)
+        return None
+
+    filename_stem = exact.stem
     for path in target_path.iterdir():
         if (
-            path.suffix.lower() in _AUDIO_EXTENSIONS
-            and os.path.normcase(path.stem) == filename_stem
+            path.suffix.lower() in AUDIO_EXTENSIONS
+            and path.stem == filename_stem
             and path.is_file()
         ):
             return str(path)

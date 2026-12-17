@@ -27,8 +27,9 @@ one subfolder per artist. For example, `covers/che_covers/sayso_says.png`
 matches Che's “Sayso Says” era. `covers/carti_covers/whole_lotta_red_v2.jpg`
 matches Playboi Carti's “Whole Lotta Red [V2]”.
 
-Use the full era name, including any version number. Case, spaces and
-punctuation are normalized. Missing or ambiguous matches are skipped.
+Use the full era name, including any version number. Matching normalizes
+case, accents, spaces and punctuation, so `alive.jpg` matches “Alivë”.
+Missing or ambiguous matches are skipped.
 Only new downloads are tagged. Personal images stay local and Git ignores them.
 
 ## Setup
@@ -39,7 +40,9 @@ Install the Python dependencies:
 pip install -r requirements.txt
 ```
 
-The script also depends on `ffmpeg` through `pydub` for audio conversion. Install it separately and make sure it is available on your PATH.
+Install `ffmpeg` separately and make sure it is available on your PATH.
+The CLI and Streamlit run FFmpeg directly so decoded audio stays out of
+Python memory. The standalone notebook still uses `pydub`.
 
 ## Run
 

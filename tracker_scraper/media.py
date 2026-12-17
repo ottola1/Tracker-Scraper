@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import mkstemp
@@ -10,7 +11,6 @@ from typing import Literal
 from mutagen import File
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
-from pydub import AudioSegment
 
 from .covers import embed_cover
 
@@ -60,26 +60,30 @@ def apply_cover(file_path: str, cover: Path) -> StepResult:
     return _edit_copy(file_path, "artwork", lambda temp: embed_cover(temp, cover))
 
 
-def _export_audio(audio: AudioSegment, output_path: str, **options) -> None:
-    """Close the encoder output before replacing a staged file on Windows."""
-    fd, temp_path = mkstemp(dir=os.path.dirname(output_path))
+def _export_audio(source: str, output: str, *options: str) -> None:
+    """Stream through FFmpeg and replace the output only after a successful encode."""
+    destination = Path(output)
+    fd, temporary = mkstemp(dir=destination.parent, suffix=destination.suffix)
+    os.close(fd)
     try:
-        with os.fdopen(fd, "w+b") as stream:
-            audio.export(stream, **options)
-        os.replace(temp_path, output_path)
+        result = subprocess.run(
+            ["ffmpeg", "-nostdin", "-xerror", "-loglevel", "error", "-y", "-i", source,
+             "-map", "0:a:0", *options, temporary],
+            stderr=subprocess.PIPE, text=True, errors="replace",
+        )
+        if result.returncode or not os.path.getsize(temporary):
+            raise ValueError(result.stderr.strip() or "FFmpeg produced no audio")
+        os.replace(temporary, output)
     finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def convert_wav_to_flac(file_path: str) -> StepResult:
     if not file_path.lower().endswith(".wav"):
         return StepResult("conversion", "unnecessary", file_path)
     try:
-        with open(file_path, "rb") as source:
-            audio = AudioSegment.from_wav(source)
         flac_path = os.path.splitext(file_path)[0] + ".flac"
-        _export_audio(audio, flac_path, format="flac", parameters=["-compression_level", "8"])
+        _export_audio(file_path, flac_path, "-compression_level", "8")
         os.remove(file_path)
         return StepResult("conversion", "completed", flac_path)
     except Exception as exc:
@@ -107,11 +111,9 @@ def normalize_mp3_sample_rate(file_path: str, target_rate: int = 44100) -> StepR
         else:
             return unused
 
-        audio = AudioSegment.from_file(file_path)
         _export_audio(
-            audio, output, format="mp3", codec="libmp3lame",
-            parameters=["-q:a", "0", "-ar", str(target_rate),
-                        "-af", "aresample=resampler=soxr:precision=28"],
+            file_path, output, "-c:a", "libmp3lame", "-q:a", "0", "-ar", str(target_rate),
+            "-af", "aresample=resampler=soxr:precision=28",
         )
         if output != file_path:
             os.remove(file_path)

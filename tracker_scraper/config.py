@@ -1,9 +1,9 @@
 """Central configuration for the tracker scraper workflow."""
 
-SHEET_ID = "12xUUfE7amSKb7S3dNc4AHbRdViOdRU_KwSkASOANqv0"
-SHEET_NAME = "⭐Best Of" # often ✨ Special or ⭐ Best Of
+SHEET_ID = "1FUzAZyTCgFTVxQ--qbCAS2bUk4dsAw6ASxwjURPHbyI"
+SHEET_NAME = "Best Of" # often ✨ Special or ⭐ Best Of
 
-ARTIST_NAME = "Che"
+ARTIST_NAME = "Yeat"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
 USE_COVERS = True  # Match era filenames in covers/<artist>_covers/
@@ -30,7 +30,7 @@ ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless"]
 COLUMN_SELECTORS = {
     "era": 0,
     "name": 1,
-    "portion": 6, # Portion or Available Length in some sheets
-    "quality": 7,
+    "portion": 9, # Portion or Available Length in some sheets
+    "quality": 10,
     "links": -1,
 }

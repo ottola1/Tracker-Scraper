@@ -17,7 +17,9 @@ from PIL import Image
 
 
 def _key(name: str) -> str:
-    return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFC", name).casefold()).strip()
+    decomposed = unicodedata.normalize("NFD", name.casefold())
+    plain = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return re.sub(r"[\W_]+", " ", plain).strip()
 
 
 COVERS_ROOT = Path(__file__).resolve().parents[1] / "covers"

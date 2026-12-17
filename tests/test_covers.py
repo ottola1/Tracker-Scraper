@@ -39,6 +39,15 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(match_cover("EA V1", files), folder / "ea_v1.png")
         self.assertEqual(match_cover("Pink Tape [V2]", files), folder / "pink_tape_v2.webp")
 
+    def test_accent_insensitive_cover_matching(self):
+        image = self.root / "alive.jpg"
+        accented = self.root / "Alivë.png"
+        self.assertEqual(match_cover("Alivë", [image]), image)
+        self.assertEqual(match_cover("ALIVE\u0308", [image]), image)
+        self.assertEqual(match_cover("Alive", [accented]), accented)
+        self.assertIsNone(match_cover("Alivë", [image, accented]))
+        self.assertIsNone(match_cover("Alivë [V2]", [image]))
+
     def test_cover_toggle(self):
         (self.root / "sayso_says.jpg").touch()
         (self.root / ".trackers").mkdir()

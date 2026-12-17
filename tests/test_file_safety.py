@@ -141,12 +141,11 @@ class FileSafetyTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".part-*")))
 
     def test_failed_conversion_keeps_source(self):
-        def fail(stream, **kwargs):
-            stream.write(b"broken")
+        def fail(command, **kwargs):
+            Path(command[-1]).write_bytes(b"broken")
             raise OSError("encoder failed")
 
-        with patch.object(media.AudioSegment, "from_wav") as decode:
-            decode.return_value.export.side_effect = fail
+        with patch.object(media.subprocess, "run", side_effect=fail):
             path, saved = download._download_audio_response(
                 response("song.wav"), self.root, process_file=lambda path: media.convert_wav_to_flac(path).path)
         self.assertTrue(saved)
