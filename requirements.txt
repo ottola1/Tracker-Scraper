@@ -1,5 +1,7 @@
 requests
 pandas
 mutagen
+Pillow
 pydub
 streamlit
+filelock

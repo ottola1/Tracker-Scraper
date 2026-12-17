@@ -1,4 +1,4 @@
-import os
+import argparse
 
 import pandas as pd
 
@@ -8,33 +8,16 @@ from tracker_scraper.config import (
     ARTIST_NAME,
     BASE_FOLDER,
     COLUMN_SELECTORS,
+    USE_COVERS,
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
     NORMALIZE_MP3_SAMPLE_RATE,
     DOWNLOAD_WORKERS,
-    NEW_FOLDER,
     SELECTED_ERAS,
     SHEET_ID,
     SHEET_NAME,
 )
-from tracker_scraper.download import (
-    download_imgur_page_music,
-    download_stream_to_file,
-    get_filename_from_link,
-)
-from tracker_scraper.links import (
-    fix_link,
-    is_imgur_page_link,
-    is_placeholder_link,
-    is_unsupported_page_link,
-)
-from tracker_scraper.media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
-from tracker_scraper.naming import (
-    clean_filename,
-    clean_song_title,
-    find_existing_audio_file_in_dirs,
-    sanitize_folder_name,
-)
+from tracker_scraper.links import is_placeholder_link
 from tracker_scraper.sheet import (
     fetch_sheet_data,
     filter_rows,
@@ -43,7 +26,7 @@ from tracker_scraper.sheet import (
     normalize_era_selection,
     normalize_invalid_link_placeholders,
 )
-from tracker_scraper.engine import download_rows
+from tracker_scraper.engine import download_rows, retry_rows
 
 
 def _truncate_label(value: str, max_length: int = 35) -> str:
@@ -129,42 +112,42 @@ def confirm_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> bool:
         print("Please enter y or n.")
 
 
-def process_downloads(filtered: pd.DataFrame, columns: dict[str, str]) -> None:
+def process_downloads(filtered: pd.DataFrame, columns: dict[str, str], covers: bool = USE_COVERS) -> None:
     """Download, convert, and tag each filtered song row."""
-    era_col = columns["era"]
-    links_col = columns["links"]
-    name_col = columns["name"]
-
-    total_files = len(filtered)
-
-    artist_folder = sanitize_folder_name(ARTIST_NAME) if ARTIST_NAME else "Unknown Artist"
-    artist_dir = os.path.join(BASE_FOLDER, artist_folder)
-    new_dir = os.path.join(artist_dir, NEW_FOLDER)
-    os.makedirs(new_dir, exist_ok=True)
-
-    # Delegate the work to the shared engine so CLI and UI behave the same.
-    # Create a minimal settings-like object for the engine to consume.
     class _Settings:
+        use_covers = covers
         artist_name = ARTIST_NAME
         genre = GENRE
         base_folder = BASE_FOLDER
         download_workers = DOWNLOAD_WORKERS
         normalize_mp3_sample_rate = NORMALIZE_MP3_SAMPLE_RATE
 
-    settings = _Settings()
-    result = download_rows(filtered, columns, settings=settings, job=None)
-    print(
-        f"Saved: {result.get('saved', 0)} | Skipped: {result.get('skipped', 0)} | Failed: {result.get('failed', 0)}"
-    )
+    result = download_rows(filtered, columns, settings=_Settings())
+    while result["retry_items"]:
+        for item in result["retry_items"]:
+            if item.status == "partial":
+                print(f"Partial file: {item.path} ({item.error})")
+        try:
+            choice = input("Retry partial files locally and failed transfers online? [y/N] ")
+        except EOFError:
+            break
+        if choice.strip().casefold() not in ("y", "yes"):
+            break
+        result = retry_rows(result)
 
 
 def main() -> None:
     """Run the full tracker scraping workflow."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--covers", action=argparse.BooleanOptionalAction, default=USE_COVERS,
+                        help="Embed matching era images from the artist's folder under covers/")
+    args = parser.parse_args()
     try:
         filtered, columns = build_filtered_rows()
+        print(f"Local album covers: {'on' if args.covers else 'off'}")
         if not confirm_downloads(filtered, columns):
             raise SystemExit
-        process_downloads(filtered, columns)
+        process_downloads(filtered, columns, args.covers)
         print("Script finished.")
     except SystemExit:
         raise

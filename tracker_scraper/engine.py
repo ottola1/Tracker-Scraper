@@ -1,311 +1,277 @@
-"""Central download/processing engine shared by CLI and UI.
-
-This module centralizes the per-row download, conversion and tagging
-logic so the CLI and Streamlit UI share one implementation.
-"""
+"""Shared CLI and Streamlit download, processing and in-session retry engine."""
 from __future__ import annotations
 
+import hashlib
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from threading import Lock
+import shutil
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Lock
 from typing import Any
 
-import requests
 import pandas as pd
+import requests
 from requests.adapters import HTTPAdapter
 
 from . import config
-from .download import download_imgur_page_music, download_stream_to_file
+from .covers import list_covers, match_cover
+from .media import apply_cover
+from .download import download_imgur_page_music, download_stream_to_file, publish_new, track_lock
 from .links import fix_link, is_imgur_page_link, is_unsupported_page_link
-from .media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
-from .naming import (
-    clean_filename,
-    clean_song_title,
-    sanitize_folder_name,
-)
+from .media import StepResult, apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
+from .naming import clean_filename, clean_song_title, sanitize_folder_name
 
 
-def _default_emit(event_type: str, **payload: Any) -> None:
-    if event_type == "log":
-        print(payload.get("message", ""))
-    elif event_type == "progress":
-        current = payload.get("current")
-        total = payload.get("total")
-        #print(f"Progress: {current}/{total}")
+@dataclass(frozen=True)
+class Track:
+    title: str
+    artist: str
+    era: str
+    genre: str
+    artist_dir: Path
+    normalize: bool
+    hosts: frozenset[str]
+    links: tuple[str, ...]
+    cover: Path | None = None
 
 
-def _extract_candidate_links(cell_value: str) -> list[str]:
-    """Extract potential links from a cell that may contain multiple lines.
-    
-    Filters for lines that look like URLs (start with http:// or https://).
-    Returns list of stripped, non-empty candidates in order.
-    """
-    if not isinstance(cell_value, str):
-        return []
-    
-    candidates = []
-    for line in cell_value.split('\n'):
-        stripped = line.strip()
-        if stripped and (stripped.startswith('http://') or stripped.startswith('https://')):
-            candidates.append(stripped)
-    
-    return candidates
+@dataclass(frozen=True)
+class RowResult:
+    track: Track
+    status: str = "untouched"
+    path: str = ""
+    steps: tuple[StepResult, ...] = ()
+    error: str = ""
+    digest: str = ""
 
 
-def _resolve_download_workers(settings: Any | None) -> int:
-    """Return the bounded worker count to use for downloads."""
-    configured = getattr(settings, "download_workers", None)
-    if configured is None:
-        configured = getattr(config, "DOWNLOAD_WORKERS", 1)
+def _digest(path: Path) -> str:
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
+
+def _process(track: Track, source: str, previous: tuple[StepResult, ...] = ()) -> RowResult:
+    """Resume at the failed step, keeping prior successful outcomes."""
+    steps = list(previous)
+    path = source
+    if not steps:
+        steps.append(StepResult("transfer", "completed", path))
+    operations = [
+        ("conversion", convert_wav_to_flac),
+        ("normalization", normalize_mp3_sample_rate if track.normalize else None),
+        ("tagging", lambda p: apply_metadata(p, track.title, track.artist, track.era, track.genre)),
+    ]
+    if track.cover:
+        operations.append(("artwork", lambda p: apply_cover(p, track.cover)))
+    finished = {step.step for step in previous}
+    for name, operation in operations:
+        if name in finished:
+            continue
+        try:
+            step = operation(path) if operation else StepResult(name, "unnecessary", path)
+        except Exception as exc:
+            step = StepResult(name, "failed", path, str(exc))
+        steps.append(step)
+        path = step.path
+        if step.status == "failed":
+            return RowResult(track, "partial", path, tuple(steps),
+                             f"{name} failed: {step.error}", _digest(Path(path)))
+    return RowResult(track, "saved", path, tuple(steps))
+
+
+def _published(result: RowResult, path: str) -> RowResult:
+    # Never point the user or a future retry at a deleted staging directory.
+    return replace(result, path=path, steps=tuple(replace(s, path=path) for s in result.steps))
+
+
+def _retry_local(previous: RowResult) -> RowResult:
+    source = Path(previous.path)
     try:
-        workers = int(configured)
-    except Exception:
-        workers = 1
+        with track_lock(source.parent, source.name):
+            if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+                raise ValueError("File missing, empty or replaced")
+            with TemporaryDirectory(dir=source.parent, prefix=".part-") as staging:
+                copy = Path(staging) / source.name
+                shutil.copyfile(source, copy)
+                if _digest(copy) != previous.digest:
+                    raise ValueError("File changed since the failed step")
+                result = _process(previous.track, str(copy), previous.steps[:-1])
+                output = Path(result.path)
+                final = source.parent / output.name
+                if _digest(source) != previous.digest:
+                    raise ValueError("File changed during retry")
+                if result.status == "partial" and result.digest == previous.digest and final == source:
+                    return _published(result, str(source))
+                if final == source:
+                    os.replace(output, source)
+                else:
+                    legacy = previous.track.artist_dir / previous.track.era / final.name
+                    if legacy.exists():
+                        raise FileExistsError(f"Existing library file: {legacy}")
+                    publish_new(output, final)
+                    source.unlink()
+                return _published(result, str(final))
+    except Exception as exc:
+        return replace(previous, error=f"{previous.steps[-1].step} retry blocked: {exc}")
 
-    return max(1, workers)
 
+def _download(track: Track, session: requests.Session, stop: Event, log) -> RowResult:
+    target = track.artist_dir / config.NEW_FOLDER / track.era
+    legacy = track.artist_dir / track.era
+    errors = []
+    processed = None
 
-def _create_download_session(max_workers: int) -> requests.Session:
-    """Create a requests session with a connection pool sized for the worker count."""
-    session = requests.Session()
-    pool_size = max(2, max_workers + 1)
-    adapter = HTTPAdapter(pool_connections=pool_size, pool_maxsize=pool_size)
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
-    return session
+    def process_file(path: str) -> str:
+        nonlocal processed
+        processed = _process(track, path)
+        return processed.path
 
-
-def download_rows(
-    rows: pd.DataFrame,
-    columns: dict[str, str],
-    settings: Any | None = None,
-    job: Any | None = None,
-) -> dict[str, Any]:
-    """Process rows: download, convert and tag.
-
-    - `settings` may be a dataclass/object with attributes used below (used by Streamlit).
-      If None, fall back to values in `config`.
-    - `job` is an optional object used by the Streamlit UI which provides `.queue`
-      and `.cancel_event`. If provided this function will emit events into `job.queue`
-      using the same shape as the existing UI code expects.
-    """
-    era_col = columns["era"]
-    links_col = columns["links"]
-    name_col = columns["name"]
-
-    # resolve settings
-    artist_name = getattr(settings, "artist_name", None) or config.ARTIST_NAME or "Unknown Artist"
-    genre = getattr(settings, "genre", None) or config.GENRE or ""
-    base_folder = getattr(settings, "base_folder", None) or config.BASE_FOLDER or "songs"
-    normalize_flag = getattr(settings, "normalize_mp3_sample_rate", None)
-    if normalize_flag is None:
-        normalize_flag = config.NORMALIZE_MP3_SAMPLE_RATE
-    unsupported_hosts = getattr(settings, "unsupported_page_hosts", None)
-
-    total_rows = len(rows)
-    download_workers = min(total_rows or 1, _resolve_download_workers(settings))
-    artist_folder = sanitize_folder_name(artist_name)
-    artist_dir = os.path.join(base_folder, artist_folder)
-    new_dir = os.path.join(artist_dir, config.NEW_FOLDER)
-    os.makedirs(new_dir, exist_ok=True)
-
-    saved_count = skipped_count = failed_count = 0
-    failed_records: list[dict[str, Any]] = []
-    logs: list[str] = []
-    cancelled = False
-    completed_rows = 0
-    state_lock = Lock()
-
-    def emit(event_type: str, **payload: Any) -> None:
-        message = f"[{event_type}] {payload}"
-        with state_lock:
-            logs.append(message)
-        if job is not None:
-            try:
-                job.queue.put({"type": event_type, **payload})
-            except Exception:
-                pass
-        else:
-            _default_emit(event_type, **payload)
-
-    def _set_cancelled(message: str) -> None:
-        nonlocal cancelled
-        with state_lock:
-            if cancelled:
-                return
-            cancelled = True
-        emit("log", message=message)
-
-    def _mark_row_complete() -> None:
-        nonlocal completed_rows
-        with state_lock:
-            completed_rows += 1
-            current = completed_rows
-        emit("progress", current=current, total=total_rows)
-
-    def _download_row(index: int, row_data: dict[str, Any]) -> None:
-        nonlocal saved_count, skipped_count, failed_count
-
-        if job is not None and getattr(job, "cancel_event", None) and job.cancel_event.is_set():
-            _set_cancelled("Cancellation requested. Stopping before the next row.")
-            _mark_row_complete()
-            return
-
-        era = sanitize_folder_name(str(row_data[era_col]))
-        raw_title = str(row_data[name_col])
-        clean_title = clean_song_title(raw_title)
-
-        candidate_links = _extract_candidate_links(str(row_data[links_col]))
-
-        if not candidate_links:
-            with state_lock:
-                skipped_count += 1
-            emit("log", message=f"[{index}/{total_rows}] Skipped empty link for: {clean_title}")
-            _mark_row_complete()
-            return
-
-        target_dir = os.path.join(new_dir, era)
-        legacy_dir = os.path.join(artist_dir, era)
-        os.makedirs(target_dir, exist_ok=True)
-        os.makedirs(legacy_dir, exist_ok=True)
-
-        row_succeeded = False
-        row_errors: list[str] = []
-
-        for link_idx, candidate in enumerate(candidate_links, start=1):
-            if job is not None and getattr(job, "cancel_event", None) and job.cancel_event.is_set():
-                _set_cancelled("Cancellation requested. Stopping before the next row.")
-                break
-
+    if not track.links:
+        return RowResult(track, "empty")
+    for number, candidate in enumerate(track.links, 1):
+        if stop.is_set():
+            break
+        try:
             link = fix_link(candidate)
             if not link:
-                row_errors.append(f"Link {link_idx}: invalid after normalization")
+                raise ValueError("Invalid link")
+            imgur = is_imgur_page_link(link)
+            if not imgur and is_unsupported_page_link(link, track.hosts):
                 continue
-
-            if is_imgur_page_link(link):
-                title_hint = clean_filename(clean_title)
-
-                try:
-                    emit("log", message=f"[{index}/{total_rows}] Resolving Imgur page (candidate {link_idx}/{len(candidate_links)}): {link}")
-                    download_result = download_imgur_page_music(
-                        link,
-                        target_dir=target_dir,
-                        filename_hint=title_hint,
-                        existing_dirs=[target_dir, legacy_dir],
-                        session=session,
-                    )
-                    if not download_result:
-                        row_errors.append(f"Link {link_idx}: Failed to resolve Imgur link")
-                        continue
-
-                    save_path, downloaded = download_result
-                    if not downloaded:
-                        with state_lock:
-                            skipped_count += 1
-                        emit("log", message=f"[{index}/{total_rows}] Already downloaded: {save_path}")
-                        row_succeeded = True
-                        break
-
-                    if job is not None and getattr(job, "cancel_event", None) and job.cancel_event.is_set():
-                        _set_cancelled("Cancellation requested after resolving Imgur page.")
-                        break
-
-                    save_path = convert_wav_to_flac(save_path)
-                    if normalize_flag:
-                        save_path = normalize_mp3_sample_rate(save_path)
-                    apply_metadata(save_path, clean_title, artist_name, era, genre)
-                    with state_lock:
-                        saved_count += 1
-                    emit("log", message=f"[{index}/{total_rows}] Saved: {save_path}")
-                    row_succeeded = True
-                    break
-                except Exception as exc:
-                    row_errors.append(f"Link {link_idx}: {exc}")
-                continue
-
-            if is_unsupported_page_link(link, unsupported_hosts):
-                row_errors.append(f"Link {link_idx}: unsupported host")
-                continue
-
-            try:
-                emit("log", message=f"[{index}/{total_rows}] Downloading (candidate {link_idx}/{len(candidate_links)}): {link}")
-                download_result = download_stream_to_file(
-                    link,
-                    target_dir=target_dir,
-                    existing_dirs=[target_dir, legacy_dir],
-                    session=session,
-                )
-
-                if not download_result:
-                    row_errors.append(f"Link {link_idx}: non-audio or unsupported")
-                    continue
-
-                save_path, downloaded = download_result
-                if not downloaded:
-                    with state_lock:
-                        skipped_count += 1
-                    emit("log", message=f"[{index}/{total_rows}] Already downloaded: {save_path}")
-                    row_succeeded = True
-                    break
-
-                if job is not None and getattr(job, "cancel_event", None) and job.cancel_event.is_set():
-                    _set_cancelled("Cancellation requested after download completed.")
-                    break
-
-                save_path = convert_wav_to_flac(save_path)
-                if normalize_flag:
-                    save_path = normalize_mp3_sample_rate(save_path)
-                apply_metadata(save_path, clean_title, artist_name, era, genre)
-                with state_lock:
-                    saved_count += 1
-                emit("log", message=f"[{index}/{total_rows}] Saved: {save_path}")
-                row_succeeded = True
+            download = download_imgur_page_music if imgur else download_stream_to_file
+            log(f"Downloading {track.title} (candidate {number}/{len(track.links)})")
+            response = download(
+                link, target_dir=str(target), existing_dirs=[str(target), str(legacy)],
+                filename_hint=clean_filename(track.title) if imgur else None,
+                session=session, process_file=process_file,
+            )
+            if not response:
+                raise ValueError("Could not resolve audio")
+            path, downloaded = response
+            if not downloaded:
+                return RowResult(track, "existing", path)
+            return _published(processed, path)
+        except Exception as exc:
+            error = f"Link {number}: {exc}"
+            errors.append(error)
+            log(error)
+            # A different mirror cannot fix a local write or publication error.
+            source_error = isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError, ValueError))
+            if processed is not None or not source_error:
                 break
-            except Exception as exc:
-                row_errors.append(f"Link {link_idx}: {exc}")
-                continue
+    if errors:
+        message = " | ".join(errors)
+        return RowResult(track, "failed", error=message,
+                         steps=(StepResult("transfer", "failed", "", message),))
+    return RowResult(track, "untouched" if stop.is_set() else "unsupported")
 
-        if not row_succeeded:
-            if cancelled:
-                _mark_row_complete()
-                return
-            with state_lock:
-                failed_count += 1
-                failed_records.append(row_data)
-            error_summary = " | ".join(row_errors) if row_errors else "All links failed"
-            emit("log", message=f"[X] [{index}/{total_rows}] {error_summary}")
 
-        _mark_row_complete()
+def format_summary(summary: dict) -> str:
+    labels = [("saved", "Saved"), ("partial", "Partial"), ("failed", "Failed"),
+              ("existing", "Existing"), ("unsupported", "Unsupported"),
+              ("empty", "Empty"), ("untouched", "Untouched")]
+    text = " | ".join(f"{label}: {summary.get(key, 0)}" for key, label in labels)
+    return text + (" | Cancelled" if summary.get("cancelled") else "")
 
-    emit("progress", current=0, total=total_rows)
-    emit("log", message=f"Starting run for {total_rows} rows")
 
-    row_records = list(rows.to_dict(orient="records"))
+def _run(items: list[RowResult], workers: int, job: Any) -> dict[str, Any]:
+    stop = getattr(job, "cancel_event", None) or Event()
+    logs = []
+    lock = Lock()
+    total = len(items)
+    results = [None] * total
 
-    with _create_download_session(download_workers) as session:
-        if download_workers <= 1 or total_rows <= 1:
-            for index, row_data in enumerate(row_records, start=1):
-                _download_row(index, row_data)
-        else:
-            with ThreadPoolExecutor(max_workers=download_workers) as executor:
-                futures = [
-                    executor.submit(_download_row, index, row_data)
-                    for index, row_data in enumerate(row_records, start=1)
-                ]
-                for future in as_completed(futures):
-                    future.result()
+    def emit(kind, **payload):
+        with lock:
+            if kind == "log":
+                logs.append(payload["message"])
+                if job is None:
+                    print(payload["message"])
+            if job is not None:
+                job.queue.put({"type": kind, **payload})
 
-    emit("progress", current=completed_rows if cancelled else total_rows, total=total_rows)
+    def log(message):
+        emit("log", message=message)
 
-    summary = {
-        "saved": saved_count,
-        "skipped": skipped_count,
-        "failed": failed_count,
-        "cancelled": cancelled,
-        "total_rows": total_rows,
-        "failed_records": failed_records,
-        "log_lines": logs,
-    }
-    emit("log", message=(f"Run complete. Saved: {saved_count} | Skipped: {skipped_count} | Failed: {failed_count}" + (" | Cancelled" if cancelled else "")))
+    def work(index):
+        item = items[index]
+        if stop.is_set():
+            return None
+        if item.status == "partial":
+            return _retry_local(item)
+        return _download(item.track, session, stop, lambda msg: log(f"[{index+1}/{total}] {msg}"))
+
+    emit("progress", current=0, total=total)
+    limit = min(workers, total or 1)
+    with requests.Session() as session, ThreadPoolExecutor(max_workers=limit) as pool:
+        adapter = HTTPAdapter(pool_connections=limit, pool_maxsize=limit)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        pending = {}
+        next_index = completed = 0
+        while pending or (next_index < total and not stop.is_set()):
+            while len(pending) < limit and next_index < total and not stop.is_set():
+                pending[pool.submit(work, next_index)] = next_index
+                next_index += 1
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                index = pending.pop(future)
+                result = future.result()
+                if result is None or result.status == "untouched":
+                    continue
+                results[index] = result
+                completed += 1
+                status = "Name conflict, kept existing file" if result.status == "existing" else result.status.title()
+                log(f"[{index+1}/{total}] {status}: {result.track.title} {result.path} {result.error}".rstrip())
+                emit("progress", current=completed, total=total)
+
+    outcomes = [result or RowResult(item.track) for result, item in zip(results, items)]
+    counts = Counter(r.status for r in outcomes)
+    retry = [result or item for result, item in zip(results, items)
+             if (result or item).status in ("partial", "failed")]
+    summary = {k: counts[k] for k in ("saved", "partial", "failed", "existing", "unsupported", "empty", "untouched")}
+    summary.update(skipped=counts["existing"] + counts["unsupported"] + counts["empty"],
+                   cancelled=stop.is_set(), total_rows=total, results=outcomes,
+                   retry_items=retry, workers=workers, log_lines=logs)
+    log(format_summary(summary))
     return summary
+
+
+def retry_rows(summary: dict, job: Any = None) -> dict[str, Any]:
+    """Reuse the original resolved metadata, output directory and source rules."""
+    return _run(summary["retry_items"], summary["workers"], job)
+
+
+def download_rows(rows: pd.DataFrame, columns: dict[str, str], settings: Any = None,
+                  job: Any = None) -> dict[str, Any]:
+    artist = getattr(settings, "artist_name", None) or config.ARTIST_NAME or "Unknown Artist"
+    genre = getattr(settings, "genre", None) or config.GENRE or ""
+    base = getattr(settings, "base_folder", None) or config.BASE_FOLDER or "songs"
+    artist_dir = Path(base).absolute() / sanitize_folder_name(artist)
+    normalize = getattr(settings, "normalize_mp3_sample_rate", None)
+    if normalize is None:
+        normalize = config.NORMALIZE_MP3_SAMPLE_RATE
+    hosts = frozenset(getattr(settings, "unsupported_page_hosts", None) or ())
+    try:
+        configured = getattr(settings, "download_workers", None)
+        workers = max(1, int(config.DOWNLOAD_WORKERS if configured is None else configured))
+    except (ValueError, TypeError):
+        workers = 1
+
+    files = list_covers(artist) if getattr(settings, "use_covers", config.USE_COVERS) else []
+    covers = {era: match_cover(era, files) for era in rows[columns["era"]].astype(str).unique()}
+    items = []
+    for row in rows.to_dict(orient="records"):
+        links = tuple(line.strip() for line in str(row[columns["links"]]).splitlines()
+                      if line.strip().startswith(("http://", "https://")))
+        track = Track(clean_song_title(str(row[columns["name"]])), artist,
+                      sanitize_folder_name(str(row[columns["era"]])), genre,
+                      artist_dir, normalize, hosts, links, covers[str(row[columns["era"]])])
+        items.append(RowResult(track))
+    return _run(items, workers, job)

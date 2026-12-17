@@ -59,7 +59,7 @@ def is_imgur_page_link(link: Any) -> bool:
     if "imgur.gg" not in domain:
         return False
     return (
-        re.search(r"\.(m4a|mp3|wav|ogg)(?:$|\?)", parsed.path, flags=re.IGNORECASE)
+        re.search(r"\.(m4a|mp3|wav|ogg|flac)(?:$|\?)", parsed.path, flags=re.IGNORECASE)
         is None
     )
 

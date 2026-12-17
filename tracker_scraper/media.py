@@ -1,147 +1,120 @@
-"""Audio metadata and format-conversion helpers."""
+"""Audio processing steps. Each result identifies the last usable file."""
 
 import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import mkstemp
+from typing import Literal
 
 from mutagen import File
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from pydub import AudioSegment
 
+from .covers import embed_cover
 
-def apply_metadata(file_path: str, title: str, artist: str, album: str, genre: str) -> None:
-    """Write basic music metadata tags to an audio file when supported."""
+
+@dataclass(frozen=True)
+class StepResult:
+    step: str
+    status: Literal["completed", "unnecessary", "failed"]
+    path: str
+    error: str = ""
+
+
+def _edit_copy(file_path, step, edit) -> StepResult:
+    """Tag a copy so a failed save cannot damage the audio needed for retry."""
     try:
-        audio = File(file_path, easy=True)
-        if audio is None:
-            return
+        fd, temporary = mkstemp(dir=os.path.dirname(file_path), suffix=os.path.splitext(file_path)[1])
+        try:
+            os.close(fd)
+            shutil.copyfile(file_path, temporary)
+            if not edit(temporary):
+                return StepResult(step, "unnecessary", file_path)
+            os.replace(temporary, file_path)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
+        return StepResult(step, "completed", file_path)
+    except Exception as exc:
+        return StepResult(step, "failed", file_path, str(exc))
 
+
+def apply_metadata(file_path: str, title: str, artist: str, album: str, genre: str) -> StepResult:
+    def tag(temporary):
+        audio = File(temporary, easy=True)
+        if audio is None:
+            raise ValueError("Unrecognized audio format")
         audio["title"] = title
         audio["artist"] = artist
         audio["album"] = album
         audio["genre"] = genre
         audio.save()
+        return True
 
-        print("Metadata set:")
-        print(f"   Title  : {title}")
-        print(f"   Artist : {artist}")
-        print(f"   Genre  : {genre}")
-        print(f"   Album  : {album}\n")
-    except Exception as e:
-        print(f"[!] Metadata update failed: {e}\n")
+    return _edit_copy(file_path, "tagging", tag)
 
 
-def convert_wav_to_flac(file_path: str) -> str:
-    """Convert WAV files to FLAC and return the resulting path."""
+def apply_cover(file_path: str, cover: Path) -> StepResult:
+    return _edit_copy(file_path, "artwork", lambda temp: embed_cover(temp, cover))
+
+
+def _export_audio(audio: AudioSegment, output_path: str, **options) -> None:
+    """Close the encoder output before replacing a staged file on Windows."""
+    fd, temp_path = mkstemp(dir=os.path.dirname(output_path))
+    try:
+        with os.fdopen(fd, "w+b") as stream:
+            audio.export(stream, **options)
+        os.replace(temp_path, output_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def convert_wav_to_flac(file_path: str) -> StepResult:
     if not file_path.lower().endswith(".wav"):
-        return file_path
-
-    print(f"Converting {os.path.basename(file_path)} to FLAC...")
+        return StepResult("conversion", "unnecessary", file_path)
     try:
-        audio = AudioSegment.from_wav(file_path)
+        with open(file_path, "rb") as source:
+            audio = AudioSegment.from_wav(source)
         flac_path = os.path.splitext(file_path)[0] + ".flac"
-        audio.export(flac_path, format="flac", parameters=["-compression_level", "8"])
+        _export_audio(audio, flac_path, format="flac", parameters=["-compression_level", "8"])
         os.remove(file_path)
-        print(f"Conversion complete: {os.path.basename(flac_path)}")
-        return flac_path
-    except Exception as e:
-        print(f"[!] Conversion failed: {e}")
-        return file_path
+        return StepResult("conversion", "completed", flac_path)
+    except Exception as exc:
+        return StepResult("conversion", "failed", file_path, str(exc))
 
 
-def _export_mp3_at_target_rate(source_path: str, target_rate: int, output_path: str) -> str:
-    """Encode audio to a high-quality MP3 at the requested sample rate."""
-    temp_path = os.path.splitext(output_path)[0] + ".tmp.mp3"
-    audio = AudioSegment.from_file(source_path)
-    audio.export(
-        temp_path,
-        format="mp3",
-        codec="libmp3lame",
-        parameters=[
-            "-q:a",
-            "0",
-            "-ar",
-            str(target_rate),
-            "-af",
-            "aresample=resampler=soxr:precision=28",
-        ],
-    )
-    os.replace(temp_path, output_path)
-    return output_path
-
-
-def _normalize_mp3(file_path: str, target_rate: int) -> str:
+def normalize_mp3_sample_rate(file_path: str, target_rate: int = 44100) -> StepResult:
+    """Resample MP3 or convert AAC, leaving lossless ALAC untouched."""
+    unused = StepResult("normalization", "unnecessary", file_path)
     try:
-        current_rate = int(MP3(file_path).info.sample_rate)
-    except Exception as e:
-        print(f"[!] Could not inspect MP3 sample rate for {os.path.basename(file_path)}: {e}")
-        return file_path
+        extension = os.path.splitext(file_path)[1].lower()
+        if extension == ".mp3":
+            if MP3(file_path).info.sample_rate == target_rate:
+                return unused
+            output = file_path
+        elif extension == ".m4a":
+            info = MP4(file_path).info
+            codec = str(getattr(info, "codec", "")).lower()
+            description = str(getattr(info, "codec_description", "")).lower()
+            if codec == "alac" or description.startswith("alac"):
+                return unused
+            if not (codec.startswith("mp4a") or description.startswith("aac")):
+                return unused
+            output = os.path.splitext(file_path)[0] + ".mp3"
+        else:
+            return unused
 
-    if current_rate == target_rate:
-        return file_path
-
-    print(
-        f"Resampling {os.path.basename(file_path)} from {current_rate} Hz to {target_rate} Hz..."
-    )
-
-    try:
-        _export_mp3_at_target_rate(file_path, target_rate, file_path)
-        print(f"Resample complete: {os.path.basename(file_path)}")
-    except Exception as e:
-        temp_path = os.path.splitext(file_path)[0] + ".tmp.mp3"
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                pass
-        print(f"[!] MP3 resample failed: {e}")
-
-    return file_path
-
-
-def _convert_lossy_m4a_to_mp3(file_path: str, target_rate: int) -> str:
-    try:
-        info = MP4(file_path).info
-    except Exception as e:
-        print(f"[!] Could not inspect M4A codec for {os.path.basename(file_path)}: {e}")
-        return file_path
-
-    codec = str(getattr(info, "codec", "")).lower()
-    codec_description = str(getattr(info, "codec_description", "")).lower()
-
-    if codec == "alac" or codec_description.startswith("alac"):
-        return file_path
-
-    if not (codec.startswith("mp4a") or codec_description.startswith("aac")):
-        return file_path
-
-    final_path = os.path.splitext(file_path)[0] + ".mp3"
-    print(
-        f"Converting {os.path.basename(file_path)} ({info.codec_description or info.codec}) to MP3..."
-    )
-
-    try:
-        _export_mp3_at_target_rate(file_path, target_rate, final_path)
-        os.remove(file_path)
-        print(f"Conversion complete: {os.path.basename(final_path)}")
-        return final_path
-    except Exception as e:
-        temp_path = os.path.splitext(final_path)[0] + ".tmp.mp3"
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                pass
-        print(f"[!] M4A to MP3 conversion failed: {e}")
-        return file_path
-
-
-def normalize_mp3_sample_rate(file_path: str, target_rate: int = 44100) -> str:
-    """Normalize MP3 files and convert lossy AAC M4A files to MP3 at the requested rate."""
-    lower_path = file_path.lower()
-    if lower_path.endswith(".mp3"):
-        return _normalize_mp3(file_path, target_rate)
-
-    if lower_path.endswith(".m4a"):
-        return _convert_lossy_m4a_to_mp3(file_path, target_rate)
-
-    return file_path
+        audio = AudioSegment.from_file(file_path)
+        _export_audio(
+            audio, output, format="mp3", codec="libmp3lame",
+            parameters=["-q:a", "0", "-ar", str(target_rate),
+                        "-af", "aresample=resampler=soxr:precision=28"],
+        )
+        if output != file_path:
+            os.remove(file_path)
+        return StepResult("normalization", "completed", output)
+    except Exception as exc:
+        return StepResult("normalization", "failed", file_path, str(exc))

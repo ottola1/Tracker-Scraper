@@ -6,6 +6,7 @@ SHEET_NAME = "⭐Best Of" # often ✨ Special or ⭐ Best Of
 ARTIST_NAME = "Che"
 GENRE = "Hip-Hop"
 BASE_FOLDER = "songs"
+USE_COVERS = True  # Match era filenames in covers/<artist>_covers/
 NEW_FOLDER = "_new"
 
 # When enabled, MP3 files are re-encoded to 44.1 kHz only if they are not already at that sample rate.
@@ -20,7 +21,7 @@ SELECTED_ERAS = None
 
 INVALID_LINK_PLACEHOLDERS = {"LINK NEEDED", "TBD", "N/A"}
 
-ALLOWED_PORTIONS = ["Cut", "OG File", "Full", "Self-Bounce", "Partial"] # Also "Available Length" in some sheets. Adjust as needed.
+ALLOWED_PORTIONS = ["Cut", "OG File", "Full", "Self-Bounce", "Partial", "Tagged"] # Also "Available Length" in some sheets. Adjust as needed.
 # tmp ["OG File", "Full", "Self-Bounce", "Partial"]
 
 ALLOWED_QUALITIES = ["CD Quality", "High Quality", "Lossless"]

@@ -6,6 +6,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from functools import partial
 from queue import Empty, Queue
 from threading import Event, Thread
 from typing import Any
@@ -19,34 +20,16 @@ from tracker_scraper.config import (
     ARTIST_NAME,
     BASE_FOLDER,
     COLUMN_SELECTORS,
+    USE_COVERS,
     DOWNLOAD_WORKERS,
     GENRE,
     INVALID_LINK_PLACEHOLDERS,
     NORMALIZE_MP3_SAMPLE_RATE,
-    NEW_FOLDER,
     SELECTED_ERAS,
     SHEET_ID,
     SHEET_NAME,
 )
-from tracker_scraper.download import (
-    download_imgur_page_music,
-    download_stream_to_file,
-    get_filename_from_link,
-)
-from tracker_scraper.links import (
-    DEFAULT_UNSUPPORTED_PAGE_HOSTS,
-    fix_link,
-    is_imgur_page_link,
-    is_placeholder_link,
-    is_unsupported_page_link,
-)
-from tracker_scraper.media import apply_metadata, convert_wav_to_flac, normalize_mp3_sample_rate
-from tracker_scraper.naming import (
-    clean_filename,
-    clean_song_title,
-    find_existing_audio_file_in_dirs,
-    sanitize_folder_name,
-)
+from tracker_scraper.links import DEFAULT_UNSUPPORTED_PAGE_HOSTS, is_placeholder_link
 from tracker_scraper.sheet import (
     fetch_sheet_data,
     filter_rows,
@@ -55,7 +38,7 @@ from tracker_scraper.sheet import (
     normalize_era_selection,
     normalize_invalid_link_placeholders,
 )
-from tracker_scraper.engine import download_rows
+from tracker_scraper.engine import download_rows, format_summary, retry_rows
 
 
 PROFILE_FILE = os.path.join(os.path.dirname(__file__), "streamlit_profile.json")
@@ -76,6 +59,7 @@ class AppSettings:
     allowed_qualities: list[str]
     unsupported_page_hosts: set[str]
     column_selectors: dict[str, int | str]
+    use_covers: bool
 
 
 @dataclass
@@ -95,6 +79,7 @@ def _default_profile() -> dict[str, Any]:
         "artist_name": ARTIST_NAME,
         "genre": GENRE,
         "base_folder": BASE_FOLDER,
+        "use_covers": USE_COVERS,
         "download_workers": DOWNLOAD_WORKERS,
         "normalize_mp3_sample_rate": NORMALIZE_MP3_SAMPLE_RATE,
         "selected_eras": [] if SELECTED_ERAS is None else list(SELECTED_ERAS),
@@ -133,6 +118,7 @@ def _save_profile(settings: AppSettings) -> None:
         "artist_name": settings.artist_name,
         "genre": settings.genre,
         "base_folder": settings.base_folder,
+        "use_covers": settings.use_covers,
         "download_workers": settings.download_workers,
         "normalize_mp3_sample_rate": settings.normalize_mp3_sample_rate,
         "selected_eras": settings.selected_eras or [],
@@ -206,11 +192,8 @@ def _initialize_state() -> None:
     st.session_state.setdefault("preview_columns", None)
     st.session_state.setdefault("preview_stats", None)
     st.session_state.setdefault("last_run_result", None)
-    st.session_state.setdefault("last_run_columns", None)
-    st.session_state.setdefault("failed_records", [])
     st.session_state.setdefault("log_lines", [])
     st.session_state.setdefault("download_job", None)
-    st.session_state.setdefault("run_error", None)
 
 
 def _current_settings() -> AppSettings:
@@ -222,10 +205,12 @@ def _current_settings() -> AppSettings:
         str(st.session_state.get("unsupported_page_hosts_text", ""))
     )
 
+    artist = str(st.session_state.get("artist_name", ARTIST_NAME)).strip() or "Unknown Artist"
     return AppSettings(
         sheet_id=str(st.session_state.get("sheet_id", SHEET_ID)).strip(),
         sheet_name=str(st.session_state.get("sheet_name", SHEET_NAME)).strip(),
-        artist_name=str(st.session_state.get("artist_name", ARTIST_NAME)).strip() or "Unknown Artist",
+        artist_name=artist,
+        use_covers=st.session_state.use_covers,
         genre=str(st.session_state.get("genre", GENRE)).strip(),
         base_folder=str(st.session_state.get("base_folder", BASE_FOLDER)).strip() or "songs",
         download_workers=max(1, int(st.session_state.get("download_workers", DOWNLOAD_WORKERS))),
@@ -254,6 +239,7 @@ def _build_sidebar() -> AppSettings:
     st.sidebar.text_input("Artist", key="artist_name")
     st.sidebar.text_input("Genre", key="genre")
     st.sidebar.text_input("Base Folder", key="base_folder")
+    st.sidebar.checkbox("Use local album covers", key="use_covers")
     st.sidebar.number_input(
         "Download Workers",
         min_value=1,
@@ -339,64 +325,27 @@ def _build_filtered_rows(settings: AppSettings) -> tuple[pd.DataFrame, dict[str,
     return filtered, columns, stats
 
 
-def _emit(job: DownloadJob, event_type: str, **payload: Any) -> None:
-    job.queue.put({"type": event_type, **payload})
-
-
-def _download_rows(
-    rows: pd.DataFrame,
-    columns: dict[str, str],
-    settings: AppSettings,
-    job: DownloadJob,
-) -> dict[str, Any]:
-    # Delegate to shared engine and adapt returned summary to include job label where used by UI.
-    summary = download_rows(rows, columns, settings=settings, job=job)
-    summary["label"] = job.label if getattr(job, "label", None) else summary.get("label")
-    # Put the engine logs through the UI queue as well (engine already emitted logs),
-    return summary
-
-
-def _start_job(rows: pd.DataFrame, columns: dict[str, str], settings: AppSettings, label: str) -> None:
-    if st.session_state.get("download_job") and st.session_state.download_job.thread and st.session_state.download_job.thread.is_alive():
+def _start_job(operation, label: str) -> None:
+    current = st.session_state.get("download_job")
+    if current and current.thread and current.thread.is_alive():
         st.warning("A download is already running.")
         return
 
     job = DownloadJob(label=label, queue=Queue(), cancel_event=Event())
-    worker = Thread(
-        target=_worker_entry,
-        args=(rows.copy(), columns.copy(), settings, job),
-        daemon=True,
-    )
-    job.thread = worker
+
+    def run() -> None:
+        try:
+            job.result = operation(job=job)
+        except Exception as exc:
+            job.result = {"fatal_error": str(exc)}
+
+    job.thread = Thread(target=run, daemon=True)
     st.session_state.download_job = job
     st.session_state.log_lines = []
     st.session_state.last_run_result = None
-    st.session_state.last_run_columns = columns
-    st.session_state.failed_records = []
-    st.session_state.run_error = None
-    worker.start()
-
-
-def _worker_entry(
-    rows: pd.DataFrame,
-    columns: dict[str, str],
-    settings: AppSettings,
-    job: DownloadJob,
-) -> None:
-    try:
-        job.result = _download_rows(rows, columns, settings, job)
-    except Exception as exc:
-        job.result = {
-            "label": job.label,
-            "saved": 0,
-            "skipped": 0,
-            "failed": 0,
-            "cancelled": True,
-            "total_rows": len(rows),
-            "failed_records": rows.to_dict(orient="records"),
-            "log_lines": [f"[X] Fatal error: {exc}"],
-            "fatal_error": str(exc),
-        }
+    st.session_state.run_progress_current = 0
+    st.session_state.run_progress_total = 0
+    job.thread.start()
 
 
 def _drain_job_events() -> None:
@@ -425,10 +374,7 @@ def _finalize_completed_job() -> None:
 
     result = job.result or {}
     st.session_state.last_run_result = result
-    st.session_state.failed_records = result.get("failed_records", [])
     st.session_state.log_lines = result.get("log_lines", st.session_state.get("log_lines", []))
-    if result.get("fatal_error"):
-        st.session_state.run_error = result["fatal_error"]
     job.finalized = True
 
 
@@ -452,7 +398,7 @@ def main() -> None:
     _finalize_completed_job()
 
     job = st.session_state.get("download_job")
-    is_running = bool(job and job.thread and job.thread.is_alive())
+    is_running = bool(job and not job.finalized)
     if is_running:
         st.info("A download is currently running. You can stop it between files.")
 
@@ -472,9 +418,9 @@ def main() -> None:
         disabled=is_running,
     )
     retry_clicked = controls_right.button(
-        "Retry Failed Links Only",
+        "Retry Partial and Failed",
         use_container_width=True,
-        disabled=is_running or not st.session_state.get("failed_records"),
+        disabled=is_running or not (st.session_state.last_run_result or {}).get("retry_items"),
     )
     stop_clicked = controls_stop.button(
         "Stop Current Run",
@@ -484,7 +430,7 @@ def main() -> None:
 
     if stop_clicked and job and job.thread and job.thread.is_alive():
         job.cancel_event.set()
-        st.warning("Stop requested. The current file will finish, then the run will stop.")
+        st.warning("Stop requested. Active files will finish processing. Remaining rows will stay untouched.")
 
     if preview_clicked:
         try:
@@ -512,25 +458,12 @@ def main() -> None:
             st.error(f"Preview failed: {exc}")
             st.stop()
 
-        _start_job(preview_rows, preview_columns, settings, "current preview")
+        _start_job(partial(download_rows, preview_rows.copy(), preview_columns.copy(), settings), "download")
         st.rerun()
 
     if retry_clicked:
-        failed_records = st.session_state.get("failed_records", [])
-        if failed_records:
-            retry_columns = st.session_state.get("last_run_columns")
-            if not isinstance(retry_columns, dict):
-                try:
-                    _, retry_columns, _ = _build_filtered_rows(settings)
-                    st.session_state.preview_columns = retry_columns
-                except Exception as exc:
-                    st.error(f"Retry setup failed: {exc}")
-                    st.stop()
-
-            if isinstance(retry_columns, dict):
-                failed_rows = pd.DataFrame(failed_records)
-                _start_job(failed_rows, retry_columns, settings, "failed links retry")
-                st.rerun()
+        _start_job(partial(retry_rows, st.session_state.last_run_result), "retry")
+        st.rerun()
 
     if isinstance(preview_rows, pd.DataFrame) and isinstance(preview_columns, dict) and isinstance(preview_stats, dict):
         st.subheader("Preview")
@@ -540,7 +473,6 @@ def main() -> None:
             f"Placeholder rows skipped: {preview_stats['placeholder_skipped']}"
         )
         st.write(f"Selected era filter: {format_era_selection(settings.selected_eras)}")
-
         st.write("Columns in use:")
         for field_name in ["era", "name", "portion", "quality", "links"]:
             st.write(f"- {field_name}: {_truncate_label(preview_columns[field_name])}")
@@ -560,15 +492,17 @@ def main() -> None:
     if st.session_state.get("last_run_result"):
         result = st.session_state.last_run_result
         st.subheader("Last Run Summary")
-        summary_text = (
-            f"Saved: {result.get('saved', 0)} | Skipped: {result.get('skipped', 0)} | "
-            f"Failed: {result.get('failed', 0)}"
-        )
-        if result.get("cancelled"):
-            summary_text += " | Cancelled"
-        st.write(summary_text)
-        if result.get("failed_records"):
-            st.write(f"Failed links available for retry: {len(result['failed_records'])}")
+        if result.get("fatal_error"):
+            st.error(result["fatal_error"])
+        else:
+            st.write(format_summary(result))
+            if result["retry_items"]:
+                st.caption("Retry uses the original artist, folder and audio settings. Only failed transfers use the network.")
+                st.dataframe([
+                    {"Title": item.track.title, "Status": item.status, "File": item.path,
+                     "Step": item.steps[-1].step, "Error": item.error}
+                    for item in result["retry_items"]
+                ], hide_index=True)
 
     _render_log_panel()
 

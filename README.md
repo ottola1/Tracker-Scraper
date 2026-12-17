@@ -14,7 +14,22 @@ The current workflow is:
 6. Convert WAV files to FLAC when needed and normalize MP3/M4A audio when enabled.
 7. Tag the output with title, artist, album, and genre metadata.
 
-Files are saved under `songs/<artist>/<era>/` by default.
+Files are saved under `songs/<artist>/_new/<era>/` by default.
+
+## Album covers
+
+Set `USE_COVERS` in `tracker_scraper/config.py` or override it for one run
+with `python Tracker_Scraper.py --covers` or `python Tracker_Scraper.py --no-covers`.
+Streamlit has a **Use local album covers** checkbox.
+
+Put JPEG, PNG or WebP images in the project's [covers](covers/) folder,
+one subfolder per artist. For example, `covers/che_covers/sayso_says.png`
+matches Che's “Sayso Says” era. `covers/carti_covers/whole_lotta_red_v2.jpg`
+matches Playboi Carti's “Whole Lotta Red [V2]”.
+
+Use the full era name, including any version number. Case, spaces and
+punctuation are normalized. Missing or ambiguous matches are skipped.
+Only new downloads are tagged. Personal images stay local and Git ignores them.
 
 ## Setup
 
@@ -87,11 +102,41 @@ Each matched row is saved into a folder structure like:
 ```text
 songs/
   Lil Uzi Vert/
-    Eternal Atake [V1]/
-      song-name.flac
+    _new/
+      Eternal Atake [V1]/
+        song-name.flac
 ```
 
-Existing downloads are skipped when the script finds a matching filename already on disk.
+The CLI and Streamlit check both this folder and the older `songs/<artist>/<era>/`
+layout. A matching audio filename stem (for example, `song-name.wav` and
+`song-name.flac`) counts as a name conflict. The scraper keeps the existing
+file, logs the conflict and counts the row as skipped. Check the log if two
+different tracks share a name.
+
+Parallel workers and separate app processes coordinate through the era's
+`.locks` directory. Downloads, conversions and tagging run in private
+`.part-*` folders before the final file appears. If conversion fails, the
+original format is kept. Interrupted transfers are cleaned up on error.
+A forced shutdown can leave a staging folder, which later runs ignore.
+
+## Results and retries
+
+**Saved** means all required processing succeeded. **Partial** means the
+audio is on disk but conversion, normalization or tagging failed. The log
+shows the file, step and error. **Failed** means the scraper could not save
+the transfer. Existing files, unsupported hosts and empty links are counted
+separately. Placeholder rows are excluded before the run.
+
+Use **Retry Partial and Failed** in Streamlit or answer `y` at the CLI retry
+prompt. A retry uses the original artist, folder, tags and audio settings.
+For partial files it verifies the file contents, resumes at the failed step
+and finishes the remaining steps locally. A missing or changed file blocks
+that retry. Failed transfers try the original links again.
+
+Retry information stays in memory. Retry before starting a new download or
+closing the session. A fresh run treats files already on disk as existing.
+**Stop Current Run** lets active files finish and reports rows that never
+started as **Untouched**. Start another run to pick those up.
 
 ## Notes
 

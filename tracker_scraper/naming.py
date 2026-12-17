@@ -1,5 +1,6 @@
 """Filename, folder, and title normalization utilities."""
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -62,9 +63,17 @@ def find_existing_audio_file(target_dir: str, filename: str | None) -> str | Non
     if not target_path.exists():
         return None
 
-    filename_stem = Path(filename).stem
+    exact = target_path / filename
+    if exact.is_file():
+        return str(exact)
+
+    filename_stem = os.path.normcase(Path(filename).stem)
     for path in target_path.iterdir():
-        if path.is_file() and path.suffix.lower() in _AUDIO_EXTENSIONS and path.stem == filename_stem:
+        if (
+            path.suffix.lower() in _AUDIO_EXTENSIONS
+            and os.path.normcase(path.stem) == filename_stem
+            and path.is_file()
+        ):
             return str(path)
 
     return None

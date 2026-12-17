@@ -2,7 +2,12 @@
 # Project outputs
 # -----------------------------
 songs/
+/covers/*
+!/covers/README.md
 /project-notes/
+# Worker files when a custom library folder lives in the repository
+**/_new/*/.locks/
+**/_new/*/.part-*/
 
 # -----------------------------
 # Python cache and bytecode
